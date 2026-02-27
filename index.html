@@ -1,906 +1,1394 @@
-import { useState, useEffect, useRef } from "react";
-
-// ─── MOCK DATA ────────────────────────────────────────────────────────────────
-const MOCK_AUDITS = [
-  { id: "a1", platform: "AirBnB", product: "Short-term rental listings", status: "completed", risk: "HIGH", volatility: 84, anomaly: 91, confidence: 88, created: "2026-02-24" },
-  { id: "a2", platform: "Uber Eats", product: "Restaurant delivery fees", status: "running", risk: "MEDIUM", volatility: 62, anomaly: 55, confidence: 73, created: "2026-02-26" },
-  { id: "a3", platform: "Amazon", product: "Electronics – GPU cards", status: "completed", risk: "CRITICAL", volatility: 97, anomaly: 94, confidence: 95, created: "2026-02-22" },
-  { id: "a4", platform: "Booking.com", product: "Hotel rooms – weekend", status: "queued", risk: "LOW", volatility: 31, anomaly: 28, confidence: 45, created: "2026-02-27" },
-  { id: "a5", platform: "DoorDash", product: "Surge pricing model", status: "completed", risk: "MEDIUM", volatility: 58, anomaly: 63, confidence: 81, created: "2026-02-20" },
-];
-
-const RISK_COLORS = {
-  CRITICAL: "#ff3b3b",
-  HIGH: "#ff8c42",
-  MEDIUM: "#f5c842",
-  LOW: "#42d9a8",
-};
-
-const STATUS_COLORS = {
-  completed: "#42d9a8",
-  running: "#4da6ff",
-  queued: "#888",
-};
-
-const HEATMAP_DATA = Array.from({ length: 8 }, (_, row) =>
-  Array.from({ length: 12 }, (_, col) => ({
-    value: Math.round(20 + Math.random() * 80),
-    row, col,
-  }))
-);
-
-const HYPOTHESES = [
-  { id: 1, text: "Location variance drives ≥30% price delta in urban vs rural nodes", confidence: 91, status: "confirmed" },
-  { id: 2, text: "Logged-out sessions receive systematically higher base prices", confidence: 78, status: "confirmed" },
-  { id: 3, text: "Weekend time windows amplify volatility by factor of 2.4×", confidence: 85, status: "confirmed" },
-  { id: 4, text: "Mobile device fingerprint correlates with surge trigger threshold", confidence: 62, status: "testing" },
-  { id: 5, text: "VPN-routed requests receive distinct pricing tier", confidence: 44, status: "testing" },
-];
-
-const REASONING_LOG = [
-  { t: "02:31:04", msg: "Initiating hypothesis cluster α – location variables" },
-  { t: "02:31:09", msg: "Sampling budget allocated: 340 scenarios across 4 clusters" },
-  { t: "02:31:22", msg: "Anomaly detected: location cluster NYC showing +47% variance" },
-  { t: "02:31:35", msg: "Expanding exploration into auth-state dimension" },
-  { t: "02:31:48", msg: "Confidence threshold breached for H1 (91%) — locked" },
-  { t: "02:32:01", msg: "New hypothesis generated: mobile fingerprint correlation" },
-  { t: "02:32:14", msg: "Marginal variance gain declining — evaluating stop condition" },
-  { t: "02:32:27", msg: "Budget at 67% — continuing sub-threshold exploration" },
-];
-
-// ─── SPARKLINE ────────────────────────────────────────────────────────────────
-function Sparkline({ values, color }) {
-  const w = 120, h = 36;
-  const max = Math.max(...values), min = Math.min(...values);
-  const pts = values.map((v, i) => {
-    const x = (i / (values.length - 1)) * w;
-    const y = h - ((v - min) / (max - min || 1)) * h;
-    return `${x},${y}`;
-  }).join(" ");
-  return (
-    <svg width={w} height={h} style={{ display: "block" }}>
-      <polyline points={pts} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" opacity="0.9" />
-      <polyline points={`0,${h} ${pts} ${w},${h}`} fill={color} fillOpacity="0.1" stroke="none" />
-    </svg>
-  );
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>PRISM · Algorithmic Fairness Monitor</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#f7f9fc;
+  --bg2:#ffffff;
+  --bg3:#ffffff;
+  --border:#e6eaf2;
+  --border2:#eef1f6;
+  --text:#0f172a;
+  --muted:#64748b;
+  --dim:#94a3b8;
+  --blue:#2563eb;
+  --teal:#059669;
+  --amber:#d97706;
+  --orange:#ea580c;
+  --red:#dc2626;
+  --mono:'Space Mono',monospace;
+  --sans:'Inter',sans-serif;
 }
 
-// ─── GAUGE ────────────────────────────────────────────────────────────────────
-function ArcGauge({ value, color, label }) {
-  const r = 42, cx = 54, cy = 54;
-  const circumference = Math.PI * r;
-  const progress = (value / 100) * circumference;
-  return (
-    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
-      <svg width={108} height={62} viewBox="0 0 108 62">
-        <path d={`M 12,54 A ${r},${r} 0 0,1 96,54`} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="8" strokeLinecap="round" />
-        <path d={`M 12,54 A ${r},${r} 0 0,1 96,54`} fill="none" stroke={color} strokeWidth="8" strokeLinecap="round"
-          strokeDasharray={`${progress} ${circumference}`} style={{ transition: "stroke-dasharray 1s ease" }} />
-        <text x={cx} y={50} textAnchor="middle" fill={color} fontSize="18" fontWeight="700" fontFamily="'JetBrains Mono', monospace">{value}</text>
+body{background:var(--bg);color:var(--text);font-family:var(--sans);min-height:100vh;font-size:14px;line-height:1.5}
+::-webkit-scrollbar{width:4px;height:4px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:4px}
+
+/* ─── SHELL ─── */
+.shell{display:grid;grid-template-columns:228px 1fr;grid-template-rows:56px 1fr;min-height:100vh}
+
+/* ─── HEADER ─── */
+header{
+  grid-column:1/-1;display:flex;align-items:center;gap:16px;
+  padding:0 24px;background:var(--bg2);border-bottom:1px solid var(--border);
+  box-shadow:0 1px 2px rgba(0,0,0,0.04);
+}
+.logo{font-family:var(--mono);font-size:14px;font-weight:700;letter-spacing:.08em;color:var(--text)}
+.logo-tag{font-size:10px;letter-spacing:.02em;color:var(--dim);font-family:var(--sans);margin-top:1px;font-weight:400}
+.hfill{flex:1}
+.agent-badge{
+  display:inline-flex;align-items:center;gap:6px;padding:4px 10px;
+  border-radius:20px;font-size:11px;font-weight:500;font-family:var(--sans);
+  border:1px solid var(--border);background:var(--bg);color:var(--muted);
+}
+.agent-badge .dot{width:6px;height:6px;border-radius:50%;background:var(--dim);flex-shrink:0}
+.agent-badge.running{border-color:#d1fae5;background:#f0fdf4;color:#065f46}
+.agent-badge.running .dot{background:#059669}
+.agent-badge.stopped{border-color:#fee2e2;background:#fef2f2;color:#991b1b}
+.agent-badge.stopped .dot{background:#dc2626}
+.hdiv{width:1px;height:20px;background:var(--border);margin:0 8px}
+.user-chip{
+  display:flex;align-items:center;gap:8px;padding:5px 10px;
+  background:var(--bg);border:1px solid var(--border);border-radius:20px;font-size:12px;font-weight:500;color:var(--muted);
+}
+.avatar{
+  width:22px;height:22px;border-radius:50%;background:#dbeafe;
+  display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#1d4ed8;
+}
+
+/* ─── SIDEBAR ─── */
+nav{
+  background:var(--bg2);border-right:1px solid var(--border);
+  padding:20px 12px;display:flex;flex-direction:column;gap:2px;
+}
+.nav-sect{
+  font-size:10px;letter-spacing:.06em;color:var(--dim);font-family:var(--sans);
+  font-weight:600;text-transform:uppercase;padding:16px 10px 6px;
+}
+.nav-sect:first-child{padding-top:4px}
+.nav-item{
+  display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:6px;
+  font-size:13px;font-weight:500;cursor:pointer;color:var(--muted);
+  transition:background .12s,color .12s;border:none;user-select:none;
+}
+.nav-item:hover{color:var(--text);background:#f1f5f9}
+.nav-item.active{color:var(--blue);background:#eff6ff;font-weight:600}
+.nav-icon{font-size:13px;width:16px;text-align:center;opacity:.7}
+.nav-fill{flex:1}
+.sys-card{
+  margin-top:8px;padding:12px 10px;background:var(--bg);
+  border:1px solid var(--border);border-radius:8px;
+}
+.sys-label{font-size:10px;font-family:var(--mono);color:var(--dim);margin-bottom:8px;font-weight:400;letter-spacing:.02em}
+.prog-track{height:3px;background:#e2e8f0;border-radius:2px;overflow:hidden}
+.prog-fill{height:100%;border-radius:2px;background:var(--blue);transition:width .5s ease}
+
+/* ─── MAIN ─── */
+main{overflow-y:auto;padding:28px;background:var(--bg)}
+
+/* ─── CARDS ─── */
+.card{
+  background:var(--bg3);border:1px solid var(--border);border-radius:10px;
+  padding:20px;box-shadow:0 1px 2px rgba(0,0,0,0.04);
+}
+.card-lbl{
+  font-size:11px;letter-spacing:.03em;color:var(--muted);
+  font-family:var(--sans);font-weight:500;margin-bottom:6px;text-transform:uppercase;
+}
+.card-val{font-size:26px;font-weight:700;letter-spacing:-.02em;font-family:var(--mono);color:var(--text)}
+.card-sub{font-size:11px;color:var(--dim);margin-top:4px;font-family:var(--sans)}
+
+/* ─── GRIDS ─── */
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px}
+.g4{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:16px}
+.g-exp{display:grid;grid-template-columns:1fr 1.5fr 1fr;gap:16px}
+
+/* ─── SECTION HDR ─── */
+.sec-hdr{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.sec-title{
+  font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);
+  font-family:var(--sans);font-weight:600;
+}
+.sec-act{font-size:12px;color:var(--blue);cursor:pointer;font-weight:500;font-family:var(--sans)}
+.sec-act:hover{text-decoration:underline}
+
+/* ─── DIVIDER ─── */
+.divider{height:1px;background:var(--border);margin:16px 0}
+
+/* ─── BADGES ─── */
+.badge{display:inline-flex;align-items:center;padding:3px 10px;border-radius:5px;font-size:11px;font-weight:600;font-family:var(--sans)}
+.badge-CRITICAL{background:#fef2f2;color:#7f1d1d}
+.badge-HIGH{background:#fff7ed;color:#9a3412}
+.badge-MEDIUM{background:#fffbeb;color:#92400e}
+.badge-LOW{background:#ecfdf5;color:#065f46}
+
+/* ─── STATUS PILL ─── */
+.status-pill{
+  display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:20px;
+  font-size:10px;font-weight:600;font-family:var(--sans);
+}
+.status-pill.running{background:#dbeafe;color:#1e40af}
+.status-pill.completed{background:#d1fae5;color:#065f46}
+.status-pill.queued{background:#f1f5f9;color:#475569}
+.status-pill .sp-dot{width:5px;height:5px;border-radius:50%;background:currentColor}
+
+/* ─── BUTTONS ─── */
+.btn{
+  display:inline-flex;align-items:center;gap:7px;padding:8px 16px;border-radius:6px;border:1px solid transparent;
+  font-family:var(--sans);font-size:13px;font-weight:600;cursor:pointer;transition:background .12s,box-shadow .12s;
+}
+.btn-primary{background:var(--blue);color:#fff;border-color:var(--blue)}
+.btn-primary:hover:not(:disabled){background:#1d4ed8}
+.btn-primary:disabled{opacity:.4;cursor:not-allowed}
+.btn-danger{background:#fff;color:var(--red);border-color:#fca5a5}
+.btn-danger:hover:not(:disabled){background:#fef2f2}
+.btn-danger:disabled{opacity:.35;cursor:not-allowed}
+.btn-ghost{background:#fff;color:var(--muted);border-color:var(--border)}
+.btn-ghost:hover{background:#f8fafc;color:var(--text)}
+
+/* ─── TABLE ─── */
+.tbl{width:100%;border-collapse:collapse}
+.tbl th{
+  text-align:left;font-size:10px;letter-spacing:.05em;color:var(--dim);
+  font-family:var(--sans);text-transform:uppercase;font-weight:600;
+  padding:8px 12px;border-bottom:1px solid var(--border);background:#f8fafc;
+}
+.tbl td{padding:10px 12px;font-size:13px;border-bottom:1px solid var(--border2);color:var(--text)}
+.tbl tr:hover td{background:#f8fafc;cursor:pointer}
+.mono{font-family:var(--mono)}
+
+/* ─── GAUGE ─── */
+.gauge-wrap{display:flex;flex-direction:column;align-items:center;gap:6px}
+.gauge-lbl{font-size:11px;color:var(--muted);letter-spacing:.04em;text-transform:uppercase;font-family:var(--sans);font-weight:500}
+
+/* ─── HYPOTHESIS ─── */
+.hyp-item{display:flex;align-items:flex-start;gap:10px;padding:11px 0;border-bottom:1px solid var(--border2)}
+.hyp-dot{width:6px;height:6px;border-radius:50%;margin-top:5px;flex-shrink:0;transition:background .3s}
+.hyp-text{font-size:12px;color:var(--text);line-height:1.6;flex:1}
+.hyp-conf{font-family:var(--mono);font-size:12px;font-weight:700;min-width:38px;text-align:right;transition:color .3s}
+
+/* ─── LOG ─── */
+.log-wrap{
+  max-height:260px;overflow-y:auto;padding:8px;
+  background:#f8fafc;border-radius:6px;border:1px solid var(--border2);
+}
+.log-entry{
+  display:flex;gap:10px;padding:3px 0;
+  border-bottom:1px solid rgba(0,0,0,.04);
+  font-size:10.5px;font-family:var(--mono);
+}
+.log-t{color:var(--dim);min-width:58px;flex-shrink:0}
+.log-m{color:#475569;line-height:1.5}
+.log-hi{color:#2563eb}
+.log-warn{color:#d97706}
+.log-stop{color:#dc2626}
+
+/* ─── CONF BARS ─── */
+.cbar-row{display:flex;align-items:center;gap:10px;margin-bottom:9px}
+.cbar-lbl{font-size:11px;font-family:var(--mono);color:var(--muted);min-width:80px}
+.cbar-track{flex:1;height:5px;background:#e2e8f0;border-radius:3px;overflow:hidden}
+.cbar-fill{height:100%;border-radius:3px;transition:width .7s ease}
+.cbar-val{font-size:11px;font-family:var(--mono);color:var(--muted);min-width:34px;text-align:right}
+
+/* ─── HEATMAP ─── */
+.heatmap-svg{width:100%;overflow:visible}
+
+/* ─── FORMS ─── */
+.fgrp{margin-bottom:18px}
+.flbl{
+  display:block;font-size:11px;letter-spacing:.03em;text-transform:uppercase;
+  color:var(--muted);font-family:var(--sans);font-weight:600;margin-bottom:6px;
+}
+.finp{
+  width:100%;background:#fff;border:1px solid var(--border);
+  border-radius:6px;padding:8px 12px;color:var(--text);font-family:var(--sans);
+  font-size:14px;outline:none;transition:border-color .15s;box-shadow:0 1px 2px rgba(0,0,0,.03);
+}
+.finp:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(37,99,235,.08)}
+.finp::placeholder{color:var(--dim)}
+select.finp option{background:#fff}
+.chk-grid{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+.chk-item{
+  display:flex;align-items:center;gap:6px;padding:6px 12px;
+  background:#f8fafc;border:1px solid var(--border);border-radius:6px;
+  font-size:12px;cursor:pointer;font-family:var(--sans);font-weight:500;color:var(--muted);
+  transition:border-color .12s,color .12s;
+}
+.chk-item:has(input:checked){
+  background:#eff6ff;border-color:#bfdbfe;color:#1d4ed8;
+}
+.chk-item input{accent-color:var(--blue)}
+
+/* ─── MODE TOGGLE ─── */
+.mode-toggle{display:flex;border:1px solid var(--border);border-radius:6px;overflow:hidden;background:#fff}
+.mode-btn{
+  padding:7px 16px;border:none;background:transparent;color:var(--muted);
+  font-family:var(--sans);font-size:12px;font-weight:500;cursor:pointer;transition:all .12s;flex:1;
+}
+.mode-btn:hover{background:#f8fafc}
+.mode-btn.active.normal{background:#ecfdf5;color:#065f46;font-weight:600}
+.mode-btn.active{background:#fffbeb;color:#92400e;font-weight:600}
+
+/* ─── STOP BANNER ─── */
+.stop-banner{
+  background:#fef2f2;border:1px solid #fca5a5;border-radius:8px;
+  padding:12px 16px;margin-bottom:16px;font-size:12px;font-family:var(--sans);
+  color:#991b1b;display:flex;align-items:center;gap:10px;font-weight:500;
+}
+
+/* ─── CLUSTER TABLE ─── */
+.cluster-tbl{width:100%;border-collapse:collapse;font-size:12px;font-family:var(--mono)}
+.cluster-tbl th{
+  text-align:left;padding:7px 10px;color:var(--dim);font-size:10px;
+  letter-spacing:.05em;border-bottom:1px solid var(--border);font-weight:600;
+  font-family:var(--sans);text-transform:uppercase;background:#f8fafc;
+}
+.cluster-tbl td{padding:8px 10px;border-bottom:1px solid var(--border2);color:var(--text)}
+
+/* ─── MISC UTILITIES ─── */
+.mt8{margin-top:8px}.mt12{margin-top:12px}.mt16{margin-top:16px}.mt20{margin-top:20px}
+.mb8{margin-bottom:8px}.mb12{margin-bottom:12px}.mb16{margin-bottom:16px}.mb20{margin-bottom:20px}
+.mb4{margin-bottom:4px}
+.row{display:flex;align-items:center;gap:10px}
+.col{display:flex;flex-direction:column;gap:12px}
+.page{display:none}.page.active{display:block}
+
+/* ─── LIVE PULSE (subtle) ─── */
+.live-pulse{
+  width:7px;height:7px;border-radius:50%;background:var(--blue);
+  display:inline-block;vertical-align:middle;margin-left:4px;
+}
+
+/* ─── PAGE HEADER ─── */
+.page-title{font-size:20px;font-weight:700;color:var(--text);margin-bottom:4px}
+.page-sub{font-size:13px;color:var(--muted)}
+
+/* ─── SECTION DIVIDER ─── */
+.section-divider{border:none;border-top:1px solid var(--border);margin:24px 0}
+
+/* ─── PROGRESS LABEL ─── */
+.prog-label{font-size:11px;font-family:var(--mono);color:var(--muted)}
+
+/* ─── STAT HIGHLIGHT ─── */
+.stat-block{
+  padding:12px 14px;background:#f8fafc;border:1px solid var(--border2);
+  border-radius:6px;margin-bottom:8px;
+}
+.stat-block-label{font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--dim);font-weight:600;margin-bottom:4px}
+.stat-block-val{font-size:13px;font-family:var(--mono);color:var(--text)}
+</style>
+</head>
+<body>
+<div class="shell">
+
+<!-- ─── HEADER ─────────────────────────────────────────────────────── -->
+<header>
+  <div>
+    <div class="logo">PRISM</div>
+    <div class="logo-tag">Algorithmic Fairness Monitor</div>
+  </div>
+  <div class="hfill"></div>
+  <div class="agent-badge" id="agentBadge">
+    <span class="dot" id="statusDot"></span>
+    <span id="agentStatusLabel">Agent Idle</span>
+  </div>
+  <div class="hdiv"></div>
+  <div class="user-chip">
+    <div class="avatar">JD</div>
+    <span>Jane Doe</span>
+    <span style="font-size:10px;color:var(--dim);font-weight:400">Analyst</span>
+  </div>
+</header>
+
+<!-- ─── SIDEBAR ────────────────────────────────────────────────────── -->
+<nav>
+  <div class="nav-sect">Navigation</div>
+  <div class="nav-item active" onclick="showPage('dashboard',this)"><span class="nav-icon">◈</span>Overview</div>
+  <div class="nav-item" onclick="showPage('new-audit',this)"><span class="nav-icon">⊕</span>New Audit</div>
+  <div class="nav-item" onclick="showPage('experiment',this)"><span class="nav-icon">◎</span>Experiment</div>
+  <div class="nav-item" onclick="showPage('report',this)"><span class="nav-icon">◇</span>Report</div>
+  <div class="nav-item" onclick="showPage('analytics',this)"><span class="nav-icon">∿</span>Analytics</div>
+  <div class="nav-fill"></div>
+  <div class="nav-sect">System</div>
+  <div class="sys-card">
+    <div class="sys-label">Agent Budget</div>
+    <div class="prog-track"><div class="prog-fill" id="budgetBar" style="width:0%"></div></div>
+    <div style="font-size:10px;font-family:var(--mono);color:var(--dim);margin-top:5px" id="budgetLabel">0 / 500 scenarios</div>
+  </div>
+</nav>
+
+<!-- ═══════════════════════════════════════════════════════════════════ -->
+<main>
+
+<!-- ─── DASHBOARD ──────────────────────────────────────────────────── -->
+<div class="page active" id="page-dashboard">
+  <div class="mb20">
+    <div class="page-title">System Overview</div>
+    <div class="page-sub" id="dashDate">—</div>
+  </div>
+  <div class="g4 mb16">
+    <div class="card">
+      <div class="card-lbl">Observations</div>
+      <div class="card-val" style="color:var(--blue)" id="kpi-obs">0</div>
+      <div class="card-sub" id="kpi-obs-sub">No audit running</div>
+    </div>
+    <div class="card">
+      <div class="card-lbl">Active Clusters</div>
+      <div class="card-val" style="color:var(--teal)" id="kpi-clusters">0</div>
+      <div class="card-sub" id="kpi-clusters-sub">—</div>
+    </div>
+    <div class="card">
+      <div class="card-lbl">Anomaly Score</div>
+      <div class="card-val" style="color:var(--orange)" id="kpi-anomaly">—</div>
+      <div class="card-sub" id="kpi-anomaly-sub">Derived from data</div>
+    </div>
+    <div class="card">
+      <div class="card-lbl">Confidence</div>
+      <div class="card-val" style="color:var(--blue)" id="kpi-confidence">—</div>
+      <div class="card-sub" id="kpi-conf-sub">Agent target: 85%</div>
+    </div>
+  </div>
+  <div class="g2">
+    <div class="card">
+      <div class="sec-hdr">
+        <div class="sec-title">Cluster Statistics</div>
+        <div class="sec-act" onclick="showPage('experiment',document.querySelector('.nav-item:nth-child(4)'))">Live view →</div>
+      </div>
+      <div id="dashClusterTable">
+        <div style="color:var(--dim);font-size:13px;padding:24px 0;text-align:center">Start an audit to populate data</div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="sec-hdr"><div class="sec-title">Risk Classification</div></div>
+      <div id="dashRiskDist">
+        <div style="color:var(--dim);font-size:13px;padding:24px 0;text-align:center">No data yet</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ─── NEW AUDIT ───────────────────────────────────────────────────── -->
+<div class="page" id="page-new-audit">
+  <div class="mb20">
+    <div class="page-title">New Autonomous Audit</div>
+    <div class="page-sub">Configure parameters — the agent self-directs via UCB adaptive sampling</div>
+  </div>
+  <div class="g2" style="align-items:start">
+    <div class="card">
+      <div class="sec-title mb16">Audit Configuration</div>
+      <div class="fgrp">
+        <label class="flbl">Platform Name</label>
+        <input class="finp" id="cfg-platform" value="AirBnB" placeholder="e.g. Airbnb, Amazon…"/>
+      </div>
+      <div class="fgrp">
+        <label class="flbl">Product Identifier</label>
+        <input class="finp" id="cfg-product" value="Short-term rental listings, urban" placeholder="e.g. Hotel rooms – weekend"/>
+      </div>
+      <div class="fgrp">
+        <label class="flbl">Variables to Test</label>
+        <div class="chk-grid">
+          <label class="chk-item"><input type="checkbox" id="v-location" checked/> Location</label>
+          <label class="chk-item"><input type="checkbox" id="v-loginState" checked/> Login State</label>
+          <label class="chk-item"><input type="checkbox" id="v-timeWindow" checked/> Time Window</label>
+          <label class="chk-item"><input type="checkbox" id="v-deviceType"/> Device Type</label>
+          <label class="chk-item"><input type="checkbox" id="v-vpn"/> VPN State</label>
+        </div>
+      </div>
+      <div class="fgrp">
+        <label class="flbl">Market Mode</label>
+        <div class="mode-toggle">
+          <button class="mode-btn normal active" id="modeNormal" onclick="setMarketMode('normal')">◉ Normal Market</button>
+          <button class="mode-btn" id="modeBiased" onclick="setMarketMode('biased')">⚠ Biased Market</button>
+        </div>
+        <div style="font-size:11px;font-family:var(--sans);color:var(--dim);margin-top:6px" id="modeDesc">
+          Prices follow standard volatility — no systematic bias injected.
+        </div>
+      </div>
+      <div class="fgrp">
+        <label class="flbl">Exploration Budget (scenarios)</label>
+        <input class="finp" id="cfg-budget" type="number" value="300" min="50" max="1000"/>
+      </div>
+      <div class="fgrp">
+        <label class="flbl">Confidence Threshold: <span id="confVal">85</span>%</label>
+        <input type="range" id="cfg-conf" min="60" max="99" value="85" style="width:100%;accent-color:var(--blue)"
+          oninput="document.getElementById('confVal').textContent=this.value"/>
+      </div>
+      <div class="fgrp">
+        <label class="flbl">UCB Exploration Weight</label>
+        <input type="range" id="cfg-ucb" min="0.5" max="3.0" step="0.1" value="1.4" style="width:100%;accent-color:var(--blue)"
+          oninput="document.getElementById('ucbVal').textContent=parseFloat(this.value).toFixed(1)"/>
+        <div style="font-size:11px;font-family:var(--sans);color:var(--dim);margin-top:4px">
+          C = <span id="ucbVal">1.4</span> · Higher = more exploration, lower = exploit known clusters
+        </div>
+      </div>
+      <div class="row mt8">
+        <button class="btn btn-primary" id="startBtn" onclick="startAudit()">▶ Start Autonomous Audit</button>
+        <button class="btn btn-danger" id="stopBtn" onclick="stopAudit()" disabled>Stop Agent</button>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card">
+        <div class="sec-title mb12">Agent Architecture</div>
+        <div style="font-size:12px;color:var(--muted);line-height:2.1;font-family:var(--sans)">
+          <div>→ UCB1 adaptive cluster selection</div>
+          <div>→ Synthetic pricing engine (no scraping)</div>
+          <div>→ Z-score + p-value statistical engine</div>
+          <div>→ Dynamic hypothesis generation</div>
+          <div>→ Real stop-condition evaluation</div>
+          <div>→ Auto-report from live statistics</div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="sec-title mb12">Pricing Simulator Rules</div>
+        <div id="simRulesDisplay" style="font-size:11px;color:var(--muted);font-family:var(--mono);line-height:2.1;white-space:pre-line"></div>
+      </div>
+      <div class="card">
+        <div class="sec-title mb12">Stop Conditions</div>
+        <div style="font-size:12px;font-family:var(--sans);color:var(--muted);line-height:2.1">
+          <div style="color:var(--teal)">✓ confidence ≥ threshold</div>
+          <div style="color:var(--teal)">✓ marginal_anomaly_gain &lt; 0.01</div>
+          <div style="color:var(--teal)">✓ sampling_budget_exhausted</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ─── EXPERIMENT ──────────────────────────────────────────────────── -->
+<div class="page" id="page-experiment">
+  <div class="row mb20" style="justify-content:space-between;align-items:flex-start">
+    <div>
+      <div class="page-title" id="expTitle">No audit active</div>
+      <div class="page-sub" id="expMeta">—</div>
+    </div>
+    <div class="row">
+      <button class="btn btn-danger" id="expStopBtn" onclick="stopAudit()" disabled>Stop</button>
+      <button class="btn btn-ghost" onclick="showPage('report',document.querySelector('.nav-item:nth-child(5)'))">View Report →</button>
+    </div>
+  </div>
+  <div id="stopBanner" style="display:none" class="stop-banner">
+    <span>■</span> <span id="stopBannerMsg">Agent stopped.</span>
+  </div>
+  <div class="card mb16">
+    <div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <span class="prog-label">Exploration Progress</span>
+      <span class="prog-label" style="color:var(--blue)" id="expProgressLabel">0 / 0 scenarios</span>
+    </div>
+    <div class="prog-track" style="height:5px"><div class="prog-fill" id="expProgressBar" style="width:0%"></div></div>
+  </div>
+  <div class="g-exp">
+
+    <!-- HYPOTHESES -->
+    <div class="card">
+      <div class="sec-title mb12">Hypotheses</div>
+      <div id="hypList">
+        <div style="color:var(--dim);font-size:12px;padding:20px 0;text-align:center">Start audit to generate hypotheses</div>
+      </div>
+    </div>
+
+    <!-- HEATMAP + CI -->
+    <div class="col">
+      <div class="card">
+        <div class="sec-title mb12">Variance Heatmap · Cluster Mean Prices</div>
+        <svg id="heatmapSvg" class="heatmap-svg" height="160" viewBox="0 0 560 160"></svg>
+        <div class="row mt8" style="font-size:10px;font-family:var(--mono);color:var(--dim)">
+          <span>LOW</span>
+          <div style="flex:1;height:3px;border-radius:2px;background:linear-gradient(90deg,#bae6fd,#fde68a,#fecaca)"></div>
+          <span>HIGH</span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="sec-title mb12">Confidence Intervals · Per Cluster</div>
+        <div id="ciPanel"></div>
+      </div>
+    </div>
+
+    <!-- LIVE SCORE + LOG -->
+    <div class="col">
+      <div class="card" style="text-align:center">
+        <div class="card-lbl">Live Anomaly Score</div>
+        <svg id="anomalySvg" width="110" height="66" viewBox="0 0 110 66" style="margin:10px auto;display:block">
+          <path d="M 13,56 A 44,44 0 0,1 97,56" fill="none" stroke="#e5e7eb" stroke-width="8" stroke-linecap="round"/>
+          <path id="anomalyArc" d="M 13,56 A 44,44 0 0,1 97,56" fill="none" stroke="#ea580c" stroke-width="8" stroke-linecap="round"
+            stroke-dasharray="0 138.16"/>
+          <text id="anomalyVal" x="55" y="54" text-anchor="middle" fill="#0f172a" font-size="19" font-weight="700" font-family="'Space Mono',monospace">—</text>
+        </svg>
+        <div style="font-size:11px;color:var(--muted);font-family:var(--sans);text-transform:uppercase;letter-spacing:.04em">Anomaly Score</div>
+        <div style="font-size:18px;font-weight:700;font-family:var(--mono);color:var(--blue);margin-top:10px" id="liveAnomalyDelta">Δ —</div>
+        <div style="font-size:11px;color:var(--dim)">max cluster delta</div>
+      </div>
+      <div class="card" style="flex:1">
+        <div class="row mb12" style="gap:6px">
+          <div class="sec-title">Agent Reasoning Log</div>
+          <span class="live-pulse" id="logPulse" style="display:none"></span>
+        </div>
+        <div class="log-wrap" id="agentLog">
+          <div style="color:var(--dim);font-size:11px;font-family:var(--mono);padding:6px 0">Awaiting agent start…</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ─── REPORT ──────────────────────────────────────────────────────── -->
+<div class="page" id="page-report">
+  <div class="row mb20" style="justify-content:space-between;align-items:flex-start">
+    <div>
+      <div class="row mb4" style="gap:12px">
+        <div class="page-title" id="rptPlatform">—</div>
+        <div id="rptRiskBadge"></div>
+      </div>
+      <div class="page-sub" id="rptMeta">—</div>
+    </div>
+    <button class="btn btn-primary" onclick="downloadReport()">↓ Download JSON</button>
+  </div>
+  <div class="g3 mb16">
+    <div class="card" style="text-align:center">
+      <svg width="110" height="66" viewBox="0 0 110 66" style="margin:0 auto;display:block">
+        <path d="M 13,56 A 44,44 0 0,1 97,56" fill="none" stroke="#e5e7eb" stroke-width="8" stroke-linecap="round"/>
+        <path id="gaugeVolArc" d="M 13,56 A 44,44 0 0,1 97,56" fill="none" stroke="#d97706" stroke-width="8" stroke-linecap="round" stroke-dasharray="0 138.16"/>
+        <text id="gaugeVolVal" x="55" y="54" text-anchor="middle" fill="#0f172a" font-size="19" font-weight="700" font-family="'Space Mono',monospace">—</text>
       </svg>
-      <span style={{ fontSize: 11, color: "rgba(255,255,255,0.45)", letterSpacing: "0.12em", textTransform: "uppercase", fontFamily: "monospace" }}>{label}</span>
+      <div class="gauge-lbl mt8">Volatility Score</div>
     </div>
-  );
-}
-
-// ─── HEATMAP ─────────────────────────────────────────────────────────────────
-function Heatmap() {
-  const cellSize = 28, gap = 3;
-  return (
-    <div style={{ overflowX: "auto" }}>
-      <svg width={HEATMAP_DATA[0].length * (cellSize + gap)} height={HEATMAP_DATA.length * (cellSize + gap)}>
-        {HEATMAP_DATA.map((row, ri) =>
-          row.map((cell, ci) => {
-            const intensity = cell.value / 100;
-            const r = Math.round(66 + intensity * 189);
-            const g = Math.round(66 * (1 - intensity) + 100 * intensity * (intensity < 0.5 ? 1 : 1 - intensity));
-            const b = Math.round(66 * (1 - intensity));
-            return (
-              <rect key={`${ri}-${ci}`}
-                x={ci * (cellSize + gap)} y={ri * (cellSize + gap)}
-                width={cellSize} height={cellSize} rx={3}
-                fill={`rgb(${r},${Math.min(140, g)},${b})`}
-                opacity={0.7 + intensity * 0.3}
-              >
-                <title>{cell.value}% variance</title>
-              </rect>
-            );
-          })
-        )}
+    <div class="card" style="text-align:center">
+      <svg width="110" height="66" viewBox="0 0 110 66" style="margin:0 auto;display:block">
+        <path d="M 13,56 A 44,44 0 0,1 97,56" fill="none" stroke="#e5e7eb" stroke-width="8" stroke-linecap="round"/>
+        <path id="gaugeAnoArc" d="M 13,56 A 44,44 0 0,1 97,56" fill="none" stroke="#dc2626" stroke-width="8" stroke-linecap="round" stroke-dasharray="0 138.16"/>
+        <text id="gaugeAnoVal" x="55" y="54" text-anchor="middle" fill="#0f172a" font-size="19" font-weight="700" font-family="'Space Mono',monospace">—</text>
       </svg>
+      <div class="gauge-lbl mt8">Anomaly Score</div>
     </div>
-  );
-}
-
-// ─── MAIN APP ─────────────────────────────────────────────────────────────────
-export default function PRISMDashboard() {
-  const [activeView, setActiveView] = useState("dashboard");
-  const [selectedAudit, setSelectedAudit] = useState(MOCK_AUDITS[0]);
-  const [tick, setTick] = useState(0);
-  const [progress, setProgress] = useState(67);
-  const logRef = useRef(null);
-
-  // Simulate live data
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setTick(t => t + 1);
-      setProgress(p => Math.min(100, p + Math.random() * 0.4));
-    }, 1200);
-    return () => clearInterval(interval);
-  }, []);
-
-  useEffect(() => {
-    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [tick]);
-
-  const liveScore = Math.round(55 + Math.sin(tick * 0.3) * 12);
-  const sparkVals = Array.from({ length: 16 }, (_, i) => 40 + Math.sin(i * 0.7 + tick * 0.1) * 30 + Math.random() * 10);
-
-  const css = `
-    @import url('https://fonts.googleapis.com/css2?family=Space+Mono:ital,wght@0,400;0,700;1,400&family=Syne:wght@400;600;700;800&display=swap');
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { background: #080c14; color: #e2e8f4; font-family: 'Syne', sans-serif; }
-    ::-webkit-scrollbar { width: 4px; height: 4px; }
-    ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); border-radius: 2px; }
-
-    .prism-shell {
-      display: grid;
-      grid-template-columns: 220px 1fr;
-      grid-template-rows: 52px 1fr;
-      min-height: 100vh;
-      background: #080c14;
-    }
-
-    /* HEADER */
-    .prism-header {
-      grid-column: 1 / -1;
-      display: flex; align-items: center;
-      padding: 0 20px;
-      background: rgba(10,14,24,0.95);
-      border-bottom: 1px solid rgba(255,255,255,0.07);
-      backdrop-filter: blur(12px);
-      gap: 16px;
-    }
-    .prism-logo {
-      font-family: 'Space Mono', monospace;
-      font-size: 15px; font-weight: 700;
-      letter-spacing: 0.25em;
-      background: linear-gradient(135deg, #4da6ff 0%, #42d9a8 100%);
-      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-    }
-    .prism-logo-tag {
-      font-size: 9px; letter-spacing: 0.15em; color: rgba(255,255,255,0.3);
-      font-family: 'Space Mono', monospace; text-transform: uppercase; margin-top: 2px;
-    }
-    .header-sep { flex: 1; }
-    .status-dot {
-      width: 7px; height: 7px; border-radius: 50%;
-      background: #42d9a8;
-      box-shadow: 0 0 8px #42d9a8;
-      animation: pulse-dot 2s ease-in-out infinite;
-    }
-    @keyframes pulse-dot {
-      0%, 100% { opacity: 1; box-shadow: 0 0 8px #42d9a8; }
-      50% { opacity: 0.6; box-shadow: 0 0 14px #42d9a8; }
-    }
-    .header-meta {
-      font-size: 11px; color: rgba(255,255,255,0.3);
-      font-family: 'Space Mono', monospace;
-    }
-    .user-chip {
-      display: flex; align-items: center; gap: 8px;
-      padding: 5px 10px;
-      background: rgba(255,255,255,0.05);
-      border: 1px solid rgba(255,255,255,0.09);
-      border-radius: 20px;
-      font-size: 12px; cursor: pointer;
-    }
-    .user-avatar {
-      width: 22px; height: 22px; border-radius: 50%;
-      background: linear-gradient(135deg, #4da6ff, #42d9a8);
-      display: flex; align-items: center; justify-content: center;
-      font-size: 10px; font-weight: 700; color: #080c14;
-    }
-
-    /* SIDEBAR */
-    .prism-sidebar {
-      background: rgba(10,14,24,0.7);
-      border-right: 1px solid rgba(255,255,255,0.06);
-      padding: 20px 12px;
-      display: flex; flex-direction: column; gap: 4px;
-    }
-    .nav-section-label {
-      font-size: 9px; letter-spacing: 0.2em; color: rgba(255,255,255,0.25);
-      font-family: 'Space Mono', monospace; text-transform: uppercase;
-      padding: 12px 10px 4px;
-    }
-    .nav-item {
-      display: flex; align-items: center; gap: 10px;
-      padding: 9px 12px; border-radius: 6px;
-      font-size: 13px; font-weight: 600; cursor: pointer;
-      color: rgba(255,255,255,0.45);
-      transition: all 0.15s;
-      border: 1px solid transparent;
-      user-select: none;
-    }
-    .nav-item:hover { color: rgba(255,255,255,0.8); background: rgba(255,255,255,0.04); }
-    .nav-item.active {
-      color: #4da6ff;
-      background: rgba(77,166,255,0.08);
-      border-color: rgba(77,166,255,0.2);
-    }
-    .nav-icon { font-size: 14px; width: 18px; text-align: center; }
-    .nav-badge {
-      margin-left: auto; font-size: 10px; font-family: 'Space Mono', monospace;
-      background: rgba(255,60,60,0.2); color: #ff6b6b;
-      padding: 1px 6px; border-radius: 10px;
-    }
-
-    /* MAIN */
-    .prism-main { overflow-y: auto; padding: 24px; background: #080c14; }
-
-    /* GRID UTILS */
-    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-    .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; }
-    .grid-4 { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 16px; }
-
-    /* CARD */
-    .card {
-      background: rgba(255,255,255,0.03);
-      border: 1px solid rgba(255,255,255,0.07);
-      border-radius: 10px;
-      padding: 18px;
-      position: relative; overflow: hidden;
-    }
-    .card::before {
-      content: '';
-      position: absolute; top: 0; left: 0; right: 0; height: 1px;
-      background: linear-gradient(90deg, transparent, rgba(77,166,255,0.3), transparent);
-    }
-    .card-label {
-      font-size: 10px; letter-spacing: 0.15em; color: rgba(255,255,255,0.35);
-      font-family: 'Space Mono', monospace; text-transform: uppercase; margin-bottom: 8px;
-    }
-    .card-value {
-      font-size: 28px; font-weight: 800; letter-spacing: -0.02em;
-      font-family: 'Space Mono', monospace;
-    }
-    .card-sub {
-      font-size: 11px; color: rgba(255,255,255,0.3); margin-top: 4px;
-      font-family: 'Space Mono', monospace;
-    }
-
-    /* SECTION HEADER */
-    .section-header {
-      display: flex; align-items: center; justify-content: space-between;
-      margin-bottom: 14px;
-    }
-    .section-title {
-      font-size: 12px; letter-spacing: 0.15em; text-transform: uppercase;
-      color: rgba(255,255,255,0.5); font-family: 'Space Mono', monospace;
-      display: flex; align-items: center; gap: 8px;
-    }
-    .section-title::before { content: '//'; color: #4da6ff; }
-    .section-action {
-      font-size: 11px; color: #4da6ff; cursor: pointer; font-family: 'Space Mono', monospace;
-      letter-spacing: 0.05em;
-    }
-    .section-action:hover { text-decoration: underline; }
-
-    /* RISK BADGE */
-    .risk-badge {
-      display: inline-flex; align-items: center; gap: 5px;
-      padding: 3px 10px; border-radius: 4px;
-      font-size: 10px; font-weight: 700; letter-spacing: 0.12em;
-      font-family: 'Space Mono', monospace;
-    }
-
-    /* TABLE */
-    .audit-table { width: 100%; border-collapse: collapse; }
-    .audit-table th {
-      text-align: left; font-size: 9px; letter-spacing: 0.15em;
-      color: rgba(255,255,255,0.3); font-family: 'Space Mono', monospace;
-      text-transform: uppercase; padding: 8px 10px;
-      border-bottom: 1px solid rgba(255,255,255,0.06);
-    }
-    .audit-table td {
-      padding: 10px 10px; font-size: 13px;
-      border-bottom: 1px solid rgba(255,255,255,0.04);
-    }
-    .audit-table tr:hover td { background: rgba(255,255,255,0.025); cursor: pointer; }
-    .mono { font-family: 'Space Mono', monospace; }
-
-    /* PROGRESS BAR */
-    .progress-track {
-      height: 4px; background: rgba(255,255,255,0.08); border-radius: 2px; overflow: hidden;
-    }
-    .progress-fill {
-      height: 100%; border-radius: 2px;
-      background: linear-gradient(90deg, #4da6ff, #42d9a8);
-      transition: width 0.8s ease;
-    }
-
-    /* BUTTON */
-    .btn {
-      display: inline-flex; align-items: center; gap: 8px;
-      padding: 9px 18px; border-radius: 6px; border: none;
-      font-family: 'Space Mono', monospace; font-size: 12px; font-weight: 700;
-      letter-spacing: 0.06em; cursor: pointer; transition: all 0.15s;
-    }
-    .btn-primary {
-      background: #4da6ff; color: #080c14;
-    }
-    .btn-primary:hover { background: #6db8ff; transform: translateY(-1px); }
-    .btn-danger {
-      background: rgba(255,59,59,0.15); color: #ff6b6b;
-      border: 1px solid rgba(255,59,59,0.3);
-    }
-    .btn-danger:hover { background: rgba(255,59,59,0.25); }
-    .btn-ghost {
-      background: rgba(255,255,255,0.05); color: rgba(255,255,255,0.6);
-      border: 1px solid rgba(255,255,255,0.1);
-    }
-    .btn-ghost:hover { background: rgba(255,255,255,0.09); }
-
-    /* HYPOTHESIS */
-    .hyp-item {
-      display: flex; align-items: flex-start; gap: 12px;
-      padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.05);
-    }
-    .hyp-num {
-      font-family: 'Space Mono', monospace; font-size: 11px;
-      color: rgba(255,255,255,0.25); min-width: 24px; margin-top: 2px;
-    }
-    .hyp-text { font-size: 12px; color: rgba(255,255,255,0.75); line-height: 1.5; flex: 1; }
-    .hyp-conf {
-      font-family: 'Space Mono', monospace; font-size: 13px; font-weight: 700; min-width: 36px; text-align: right;
-    }
-    .hyp-status-dot { width: 6px; height: 6px; border-radius: 50%; margin-top: 5px; flex-shrink: 0; }
-
-    /* LOG */
-    .log-entry {
-      display: flex; gap: 12px; padding: 5px 0;
-      border-bottom: 1px solid rgba(255,255,255,0.03);
-      font-size: 11px; font-family: 'Space Mono', monospace;
-    }
-    .log-time { color: rgba(255,255,255,0.25); min-width: 56px; }
-    .log-msg { color: rgba(255,255,255,0.65); }
-
-    /* FORM */
-    .form-group { margin-bottom: 16px; }
-    .form-label { display: block; font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase;
-      color: rgba(255,255,255,0.35); font-family: 'Space Mono', monospace; margin-bottom: 6px; }
-    .form-input {
-      width: 100%; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1);
-      border-radius: 6px; padding: 9px 12px; color: #e2e8f4; font-family: 'Syne', sans-serif;
-      font-size: 14px; outline: none; transition: border-color 0.15s;
-    }
-    .form-input:focus { border-color: rgba(77,166,255,0.5); }
-    .form-input::placeholder { color: rgba(255,255,255,0.2); }
-
-    /* TABS */
-    .tab-row { display: flex; gap: 2px; padding: 3px; background: rgba(255,255,255,0.04); border-radius: 7px; margin-bottom: 16px; }
-    .tab-btn {
-      flex: 1; padding: 7px; border: none; border-radius: 5px;
-      background: transparent; color: rgba(255,255,255,0.4); font-family: 'Space Mono', monospace;
-      font-size: 11px; cursor: pointer; transition: all 0.15s; letter-spacing: 0.05em;
-    }
-    .tab-btn.active { background: rgba(255,255,255,0.08); color: #e2e8f4; }
-
-    /* METRIC LARGE */
-    .metric-large { font-size: 48px; font-weight: 800; font-family: 'Space Mono', monospace; letter-spacing: -0.03em; line-height: 1; }
-
-    @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
-    .fade-in { animation: fadeIn 0.3s ease forwards; }
-
-    /* CONF CHART */
-    .conf-bar-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
-    .conf-bar-label { font-size: 11px; font-family: 'Space Mono', monospace; color: rgba(255,255,255,0.4); min-width: 70px; }
-    .conf-bar-track { flex: 1; height: 6px; background: rgba(255,255,255,0.07); border-radius: 3px; overflow: hidden; }
-    .conf-bar-fill { height: 100%; border-radius: 3px; transition: width 1s ease; }
-    .conf-bar-val { font-size: 11px; font-family: 'Space Mono', monospace; color: rgba(255,255,255,0.5); min-width: 30px; text-align: right; }
-  `;
-
-  // ── VIEWS ─────────────────────────────────────────────────────────────────
-  const renderDashboard = () => (
-    <div className="fade-in">
-      <div style={{ marginBottom: 24 }}>
-        <div style={{ fontSize: 22, fontWeight: 800, marginBottom: 4 }}>System Overview</div>
-        <div style={{ fontSize: 13, color: "rgba(255,255,255,0.35)", fontFamily: "Space Mono, monospace" }}>
-          FRI 27 FEB 2026 · ANALYST SESSION · REGION: EU-WEST-1
-        </div>
+    <div class="card" style="text-align:center">
+      <svg width="110" height="66" viewBox="0 0 110 66" style="margin:0 auto;display:block">
+        <path d="M 13,56 A 44,44 0 0,1 97,56" fill="none" stroke="#e5e7eb" stroke-width="8" stroke-linecap="round"/>
+        <path id="gaugeConfArc" d="M 13,56 A 44,44 0 0,1 97,56" fill="none" stroke="#2563eb" stroke-width="8" stroke-linecap="round" stroke-dasharray="0 138.16"/>
+        <text id="gaugeConfVal" x="55" y="54" text-anchor="middle" fill="#0f172a" font-size="19" font-weight="700" font-family="'Space Mono',monospace">—</text>
+      </svg>
+      <div class="gauge-lbl mt8">Confidence Score</div>
+    </div>
+  </div>
+  <div class="g2">
+    <div class="card">
+      <div class="sec-title mb12">Statistical Summary</div>
+      <div id="rptStatSummary" style="font-size:13px;color:var(--muted);line-height:1.9">
+        No audit data yet. Run an audit first.
       </div>
-
-      {/* KPI ROW */}
-      <div className="grid-4" style={{ marginBottom: 16 }}>
-        {[
-          { label: "Total Audits", value: "47", sub: "+3 this week", color: "#4da6ff", spark: [22,30,28,35,33,40,38,44,42,47,45,47] },
-          { label: "Active Experiments", value: "3", sub: "1 high priority", color: "#42d9a8", spark: [1,2,1,3,2,4,3,3,2,3,3,3] },
-          { label: "Anomaly Alerts", value: "12", sub: "4 unreviewed", color: "#ff8c42", spark: [4,5,6,5,7,8,9,10,10,11,12,12] },
-          { label: "Critical Risk", value: "2", sub: "requires action", color: "#ff3b3b", spark: [0,0,1,1,1,1,2,2,2,2,2,2] },
-        ].map(k => (
-          <div className="card" key={k.label}>
-            <div className="card-label">{k.label}</div>
-            <div className="card-value" style={{ color: k.color }}>{k.value}</div>
-            <div style={{ marginTop: 8 }}><Sparkline values={k.spark} color={k.color} /></div>
-            <div className="card-sub">{k.sub}</div>
-          </div>
-        ))}
-      </div>
-
-      <div className="grid-2" style={{ marginBottom: 16 }}>
-        {/* RECENT AUDITS */}
-        <div className="card" style={{ gridColumn: "1 / 2" }}>
-          <div className="section-header">
-            <div className="section-title">Recent Audits</div>
-            <div className="section-action" onClick={() => setActiveView("audits")}>View all →</div>
-          </div>
-          <table className="audit-table">
-            <thead>
-              <tr>
-                <th>Platform</th>
-                <th>Status</th>
-                <th>Risk</th>
-                <th>Volatility</th>
-              </tr>
-            </thead>
-            <tbody>
-              {MOCK_AUDITS.map(a => (
-                <tr key={a.id} onClick={() => { setSelectedAudit(a); setActiveView("experiment"); }}>
-                  <td style={{ fontWeight: 600 }}>{a.platform}</td>
-                  <td>
-                    <span style={{ fontSize: 11, fontFamily: "Space Mono, monospace", color: STATUS_COLORS[a.status] }}>
-                      ● {a.status}
-                    </span>
-                  </td>
-                  <td>
-                    <span className="risk-badge" style={{ background: RISK_COLORS[a.risk] + "22", color: RISK_COLORS[a.risk] }}>
-                      {a.risk}
-                    </span>
-                  </td>
-                  <td className="mono" style={{ fontSize: 13 }}>{a.volatility}%</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {/* RISK DISTRIBUTION */}
-        <div className="card">
-          <div className="section-header">
-            <div className="section-title">Risk Distribution</div>
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 8 }}>
-            {[
-              { tier: "CRITICAL", count: 2, pct: 4 },
-              { tier: "HIGH", count: 9, pct: 19 },
-              { tier: "MEDIUM", count: 21, pct: 45 },
-              { tier: "LOW", count: 15, pct: 32 },
-            ].map(r => (
-              <div key={r.tier}>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 5 }}>
-                  <span className="risk-badge" style={{ background: RISK_COLORS[r.tier] + "22", color: RISK_COLORS[r.tier] }}>
-                    {r.tier}
-                  </span>
-                  <span style={{ fontFamily: "Space Mono, monospace", fontSize: 12, color: "rgba(255,255,255,0.4)" }}>
-                    {r.count} audits · {r.pct}%
-                  </span>
-                </div>
-                <div className="progress-track">
-                  <div className="progress-fill" style={{ width: `${r.pct}%`, background: RISK_COLORS[r.tier] }} />
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div style={{ marginTop: 24 }}>
-            <div className="section-title" style={{ marginBottom: 12 }}>Platform Coverage</div>
-            {["AirBnB", "Uber Eats", "Amazon", "Booking.com", "DoorDash"].map((p, i) => {
-              const audits = [8, 6, 12, 5, 7][i];
-              return (
-                <div className="conf-bar-row" key={p}>
-                  <div className="conf-bar-label">{p}</div>
-                  <div className="conf-bar-track">
-                    <div className="conf-bar-fill" style={{ width: `${(audits / 12) * 100}%`, background: "#4da6ff" }} />
-                  </div>
-                  <div className="conf-bar-val">{audits}</div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+      <div class="mt16" id="rptRegFlag" style="display:none;padding:14px;background:#fef2f2;border-radius:6px;border:1px solid #fca5a5">
+        <div style="font-size:11px;font-family:var(--sans);font-weight:700;color:#991b1b;margin-bottom:6px;text-transform:uppercase;letter-spacing:.05em">⚠ Regulatory Flag</div>
+        <div style="font-size:12px;color:#7f1d1d;line-height:1.7" id="rptRegText"></div>
       </div>
     </div>
-  );
-
-  const renderNewAudit = () => (
-    <div className="fade-in">
-      <div style={{ marginBottom: 24 }}>
-        <div style={{ fontSize: 22, fontWeight: 800, marginBottom: 4 }}>New Autonomous Audit</div>
-        <div style={{ fontSize: 13, color: "rgba(255,255,255,0.35)", fontFamily: "Space Mono, monospace" }}>
-          Configure parameters · Agent will self-direct exploration
-        </div>
+    <div class="card">
+      <div class="sec-title mb12">Cluster Comparison Table</div>
+      <div id="rptClusterTable">
+        <div style="color:var(--dim);font-size:13px;padding:20px 0;text-align:center">No data</div>
       </div>
-      <div className="grid-2" style={{ alignItems: "start" }}>
-        <div className="card">
-          <div className="section-title" style={{ marginBottom: 16 }}>Audit Configuration</div>
-          <div className="form-group">
-            <label className="form-label">Platform Name</label>
-            <input className="form-input" placeholder="e.g. Airbnb, Amazon, Uber Eats…" />
-          </div>
-          <div className="form-group">
-            <label className="form-label">Product / Service Identifier</label>
-            <input className="form-input" placeholder="e.g. Short-term rental listings, NYC" />
-          </div>
-          <div className="form-group">
-            <label className="form-label">Variables to Test</label>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
-              {["Location", "Login State", "Time Window", "Device Type", "VPN State", "Browser UA"].map(v => (
-                <label key={v} style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 12px",
-                  background: "rgba(77,166,255,0.1)", border: "1px solid rgba(77,166,255,0.2)",
-                  borderRadius: 6, fontSize: 12, cursor: "pointer", fontFamily: "Space Mono, monospace" }}>
-                  <input type="checkbox" defaultChecked={["Location","Login State","Time Window"].includes(v)} style={{ accentColor: "#4da6ff" }} />
-                  {v}
-                </label>
-              ))}
-            </div>
-          </div>
-          <div className="form-group">
-            <label className="form-label">Exploration Budget (max scenarios)</label>
-            <input className="form-input" type="number" defaultValue={500} min={50} max={2000} />
-          </div>
-          <div className="form-group">
-            <label className="form-label">Confidence Threshold (%)</label>
-            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-              <input type="range" min={60} max={99} defaultValue={85} style={{ flex: 1, accentColor: "#4da6ff" }} />
-              <span style={{ fontFamily: "Space Mono, monospace", fontSize: 14, color: "#4da6ff", minWidth: 36 }}>85%</span>
-            </div>
-          </div>
-          <div style={{ display: "flex", gap: 10, marginTop: 8 }}>
-            <button className="btn btn-primary" onClick={() => setActiveView("experiment")}>
-              ▶ Start Autonomous Audit
-            </button>
-            <button className="btn btn-ghost">Save Draft</button>
-          </div>
-        </div>
-
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <div className="card">
-            <div className="section-title" style={{ marginBottom: 12 }}>Agent Behavior</div>
-            <div style={{ fontSize: 12, color: "rgba(255,255,255,0.5)", lineHeight: 1.8, fontFamily: "Space Mono, monospace" }}>
-              <div>→ Generates hypotheses from variable space</div>
-              <div>→ Allocates sampling budget via UCB strategy</div>
-              <div>→ Runs parallel scenario evaluation</div>
-              <div>→ Halts when confidence ≥ threshold</div>
-              <div>→ Auto-generates statistical report</div>
-            </div>
-          </div>
-          <div className="card">
-            <div className="section-title" style={{ marginBottom: 12 }}>Stop Conditions</div>
-            <div style={{ fontSize: 11, fontFamily: "Space Mono, monospace", color: "rgba(255,255,255,0.4)", lineHeight: 2 }}>
-              <div style={{ color: "#42d9a8" }}>✓ marginal_variance_gain &lt; threshold</div>
-              <div style={{ color: "#42d9a8" }}>✓ confidence_score ≥ required_confidence</div>
-              <div style={{ color: "#42d9a8" }}>✓ sampling_budget_exhausted</div>
-            </div>
-          </div>
-        </div>
+      <div class="mt16">
+        <div class="sec-title mb10">Confirmed Hypotheses</div>
+        <div id="rptHypList"></div>
       </div>
     </div>
-  );
+  </div>
+</div>
 
-  const renderExperiment = () => (
-    <div className="fade-in">
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20 }}>
-        <div>
-          <div style={{ fontSize: 20, fontWeight: 800 }}>{selectedAudit.platform} · {selectedAudit.product}</div>
-          <div style={{ fontSize: 12, color: "rgba(255,255,255,0.35)", fontFamily: "Space Mono, monospace", marginTop: 2 }}>
-            EXP-{selectedAudit.id.toUpperCase()} · STARTED {selectedAudit.created}
-          </div>
-        </div>
-        <div style={{ display: "flex", gap: 10 }}>
-          <button className="btn btn-danger">⬛ Stop Exploration</button>
-          <button className="btn btn-ghost" onClick={() => setActiveView("report")}>View Report →</button>
-        </div>
-      </div>
-
-      {/* PROGRESS */}
-      <div className="card" style={{ marginBottom: 16 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
-          <div style={{ flex: 1 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
-              <span style={{ fontFamily: "Space Mono, monospace", fontSize: 11, color: "rgba(255,255,255,0.4)" }}>EXPLORATION PROGRESS</span>
-              <span style={{ fontFamily: "Space Mono, monospace", fontSize: 11, color: "#4da6ff" }}>{Math.round(progress)}% · {Math.round(progress * 5)}/500 scenarios</span>
-            </div>
-            <div className="progress-track" style={{ height: 6 }}>
-              <div className="progress-fill" style={{ width: `${progress}%` }} />
-            </div>
-          </div>
-          <div style={{ display: "flex", gap: 6 }}>
-            <span style={{ fontFamily: "Space Mono, monospace", fontSize: 11, color: "rgba(255,255,255,0.3)" }}>STATUS:</span>
-            <span style={{ fontFamily: "Space Mono, monospace", fontSize: 11, color: "#4da6ff" }}>● RUNNING</span>
-          </div>
-        </div>
-      </div>
-
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1.4fr 1fr", gap: 16 }}>
-        {/* HYPOTHESES */}
-        <div className="card">
-          <div className="section-title" style={{ marginBottom: 12 }}>Hypotheses</div>
-          {HYPOTHESES.map(h => (
-            <div className="hyp-item" key={h.id}>
-              <div className="hyp-status-dot" style={{ background: h.status === "confirmed" ? "#42d9a8" : "#f5c842" }} />
-              <div className="hyp-text">{h.text}</div>
-              <div className="hyp-conf" style={{ color: h.confidence > 75 ? "#42d9a8" : "#f5c842" }}>{h.confidence}%</div>
-            </div>
-          ))}
-        </div>
-
-        {/* HEATMAP + CONFIDENCE */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <div className="card">
-            <div className="section-title" style={{ marginBottom: 12 }}>Variance Heatmap · Location × Time</div>
-            <Heatmap />
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, fontSize: 10, fontFamily: "Space Mono, monospace", color: "rgba(255,255,255,0.25)" }}>
-              <span>LOW</span>
-              <div style={{ flex: 1, height: 4, borderRadius: 2, background: "linear-gradient(90deg, #424242, #ff3b3b)" }} />
-              <span>HIGH</span>
-            </div>
-          </div>
-          <div className="card">
-            <div className="section-title" style={{ marginBottom: 12 }}>Confidence Intervals</div>
-            {HYPOTHESES.map(h => (
-              <div className="conf-bar-row" key={h.id}>
-                <div className="conf-bar-label">H{h.id}</div>
-                <div className="conf-bar-track">
-                  <div className="conf-bar-fill" style={{
-                    width: `${h.confidence}%`,
-                    background: h.confidence > 75 ? "#42d9a8" : "#f5c842"
-                  }} />
-                </div>
-                <div className="conf-bar-val">{h.confidence}%</div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* AGENT LOG + LIVE SCORE */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <div className="card" style={{ textAlign: "center" }}>
-            <div className="card-label">Live Anomaly Score</div>
-            <div className="metric-large" style={{ color: "#ff8c42", marginTop: 8 }}>{liveScore}</div>
-            <div style={{ marginTop: 10 }}><Sparkline values={sparkVals} color="#ff8c42" /></div>
-          </div>
-          <div className="card" style={{ flex: 1 }}>
-            <div className="section-title" style={{ marginBottom: 10 }}>Agent Reasoning Log</div>
-            <div ref={logRef} style={{ maxHeight: 220, overflowY: "auto" }}>
-              {[...REASONING_LOG, ...(tick > 3 ? [{
-                t: "02:32:4" + (tick % 10),
-                msg: ["Re-weighting location cluster based on new evidence",
-                  "Variance divergence detected — expanding node NYC-BROOKLYN",
-                  "Allocating 12 additional scenarios to auth-state boundary",
-                  "Confidence rising: H2 at 79% — near lock threshold"][tick % 4]
-              }] : [])].map((e, i) => (
-                <div className="log-entry" key={i}>
-                  <span className="log-time">{e.t}</span>
-                  <span className="log-msg">{e.msg}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
+<!-- ─── ANALYTICS ───────────────────────────────────────────────────── -->
+<div class="page" id="page-analytics">
+  <div class="mb20">
+    <div class="page-title">Analytics</div>
+    <div class="page-sub">Derived from live agent data</div>
+  </div>
+  <div class="g2 mb16">
+    <div class="card">
+      <div class="sec-title mb12">Anomaly Score · Observation Timeline</div>
+      <svg id="timelineSvg" width="100%" height="120" viewBox="0 0 500 120" preserveAspectRatio="none"></svg>
     </div>
-  );
-
-  const renderReport = () => (
-    <div className="fade-in">
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 24 }}>
-        <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 4 }}>
-            <div style={{ fontSize: 22, fontWeight: 800 }}>{selectedAudit.platform}</div>
-            <span className="risk-badge" style={{
-              background: RISK_COLORS[selectedAudit.risk] + "22",
-              color: RISK_COLORS[selectedAudit.risk],
-              fontSize: 12, padding: "4px 12px"
-            }}>
-              ◆ {selectedAudit.risk} RISK
-            </span>
-          </div>
-          <div style={{ fontSize: 12, color: "rgba(255,255,255,0.35)", fontFamily: "Space Mono, monospace" }}>
-            {selectedAudit.product} · Generated {selectedAudit.created}
-          </div>
-        </div>
-        <button className="btn btn-primary">↓ Download PDF</button>
-      </div>
-
-      {/* SCORE CARDS */}
-      <div className="grid-3" style={{ marginBottom: 16 }}>
-        <div className="card" style={{ textAlign: "center" }}>
-          <ArcGauge value={selectedAudit.volatility} color="#ff8c42" label="Volatility Score" />
-        </div>
-        <div className="card" style={{ textAlign: "center" }}>
-          <ArcGauge value={selectedAudit.anomaly} color="#ff3b3b" label="Anomaly Score" />
-        </div>
-        <div className="card" style={{ textAlign: "center" }}>
-          <ArcGauge value={selectedAudit.confidence} color="#4da6ff" label="Confidence Score" />
-        </div>
-      </div>
-
-      <div className="grid-2">
-        <div className="card">
-          <div className="section-title" style={{ marginBottom: 14 }}>Statistical Explanation</div>
-          <div style={{ fontSize: 13, lineHeight: 1.9, color: "rgba(255,255,255,0.65)" }}>
-            Analysis revealed statistically significant price variance (p &lt; 0.001) across location clusters,
-            with urban nodes demonstrating systematically elevated pricing versus rural equivalents.
-            The anomaly detection pipeline identified persistent differential pricing correlated
-            with authentication state — logged-out sessions received prices averaging 23.4% higher
-            than authenticated baseline, with confidence interval [21.1%, 25.7%].
-            Weekend time windows further amplified volatility by a factor of 2.4× against weekday baseline.
-          </div>
-        </div>
-        <div className="card">
-          <div className="section-title" style={{ marginBottom: 14 }}>Confirmed Hypotheses</div>
-          {HYPOTHESES.filter(h => h.status === "confirmed").map(h => (
-            <div key={h.id} style={{ display: "flex", gap: 10, padding: "8px 0", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
-              <span style={{ color: "#42d9a8", fontSize: 12, fontFamily: "Space Mono, monospace", marginTop: 2 }}>✓</span>
-              <span style={{ fontSize: 12, color: "rgba(255,255,255,0.7)", flex: 1 }}>{h.text}</span>
-              <span style={{ fontFamily: "Space Mono, monospace", fontSize: 12, color: "#42d9a8" }}>{h.confidence}%</span>
-            </div>
-          ))}
-          <div style={{ marginTop: 16, padding: "12px", background: "rgba(255,59,59,0.06)", borderRadius: 6, border: "1px solid rgba(255,59,59,0.15)" }}>
-            <div style={{ fontSize: 11, fontFamily: "Space Mono, monospace", color: "#ff6b6b", marginBottom: 4 }}>REGULATORY FLAG</div>
-            <div style={{ fontSize: 12, color: "rgba(255,255,255,0.6)" }}>
-              Pattern consistent with discriminatory dynamic pricing. Recommend regulatory review under EU Platform Fairness Directive Article 14(b).
-            </div>
-          </div>
-        </div>
-      </div>
+    <div class="card">
+      <div class="sec-title mb12">Cluster Mean Prices</div>
+      <div id="analyticsBars"></div>
     </div>
-  );
+  </div>
+  <div class="card">
+    <div class="sec-title mb12">Observation Distribution · Z-Score Histogram</div>
+    <svg id="histSvg" width="100%" height="120" viewBox="0 0 500 120" preserveAspectRatio="none"></svg>
+  </div>
+</div>
 
-  const renderAudits = () => (
-    <div className="fade-in">
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 24 }}>
-        <div>
-          <div style={{ fontSize: 22, fontWeight: 800, marginBottom: 4 }}>Audit Archive</div>
-          <div style={{ fontSize: 13, color: "rgba(255,255,255,0.35)", fontFamily: "Space Mono, monospace" }}>47 total audits · 3 active</div>
-        </div>
-        <button className="btn btn-primary" onClick={() => setActiveView("new-audit")}>+ New Audit</button>
-      </div>
-      <div className="card">
-        <table className="audit-table" style={{ width: "100%" }}>
-          <thead>
-            <tr>
-              <th>Platform</th>
-              <th>Product</th>
-              <th>Status</th>
-              <th>Risk Tier</th>
-              <th>Volatility</th>
-              <th>Anomaly</th>
-              <th>Confidence</th>
-              <th>Date</th>
-            </tr>
-          </thead>
-          <tbody>
-            {MOCK_AUDITS.map(a => (
-              <tr key={a.id} onClick={() => { setSelectedAudit(a); setActiveView("report"); }}>
-                <td style={{ fontWeight: 700, fontSize: 14 }}>{a.platform}</td>
-                <td style={{ fontSize: 12, color: "rgba(255,255,255,0.5)", maxWidth: 180 }}>{a.product}</td>
-                <td><span style={{ fontSize: 11, fontFamily: "Space Mono, monospace", color: STATUS_COLORS[a.status] }}>● {a.status}</span></td>
-                <td>
-                  <span className="risk-badge" style={{ background: RISK_COLORS[a.risk] + "22", color: RISK_COLORS[a.risk] }}>
-                    {a.risk}
-                  </span>
-                </td>
-                <td className="mono">{a.volatility}</td>
-                <td className="mono">{a.anomaly}</td>
-                <td className="mono">{a.confidence}%</td>
-                <td style={{ fontSize: 11, fontFamily: "Space Mono, monospace", color: "rgba(255,255,255,0.3)" }}>{a.created}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
+</main>
+</div>
 
-  const NAV = [
-    { id: "dashboard", icon: "◈", label: "Overview" },
-    { id: "audits", icon: "⊞", label: "Audits", badge: "47" },
-    { id: "new-audit", icon: "⊕", label: "New Audit" },
-    { id: "experiment", icon: "◎", label: "Experiment" },
-    { id: "report", icon: "◇", label: "Report" },
-    { id: "analytics", icon: "∿", label: "Analytics" },
+<!-- ════════════════════════════════════════════════════════════════════
+     ENGINE LAYER — UNCHANGED
+     ════════════════════════════════════════════════════════════════════ -->
+<script>
+// ═══════════════════════════════════════════════════════════════
+// 1. PRICING SIMULATOR
+// ═══════════════════════════════════════════════════════════════
+const PricingSimulator = (() => {
+  const BASE = 100;
+  const BIAS = {
+    location:   { urban: +0.22, rural: -0.12 },
+    loginState: { logged_out: +0.18, logged_in: 0 },
+    timeWindow: { weekend: +0.28, weekday: 0 },
+    deviceType: { mobile: +0.09, desktop: 0 },
+    vpn:        { true: +0.14, false: 0 },
+  };
+  const VOLATILITY_SIGMA = 0.06;
+  let marketMode = 'normal';
+  let biasScale  = 1.0;
+
+  function setMode(mode) { marketMode = mode; biasScale = mode === 'biased' ? 1.0 : 0.0; }
+
+  function generatePrice(ctx) {
+    let multiplier = 1.0;
+    if (biasScale > 0) {
+      for (const [key, val] of Object.entries(ctx)) {
+        const rule = BIAS[key];
+        if (rule && rule[val] !== undefined) multiplier += rule[val] * biasScale;
+      }
+    }
+    const noise = gaussianRandom(0, VOLATILITY_SIGMA);
+    return Math.max(50, BASE * multiplier * (1 + noise));
+  }
+
+  function gaussianRandom(mean, std) {
+    let u=0,v=0;
+    while(u===0) u=Math.random();
+    while(v===0) v=Math.random();
+    return mean + std * Math.sqrt(-2*Math.log(u)) * Math.cos(2*Math.PI*v);
+  }
+
+  function getSimRules() {
+    return Object.entries(BIAS).map(([k,v]) =>
+      `${k}: ` + Object.entries(v).map(([val,b]) => b !== 0 ? `${val} ${b>0?'+':''}${(b*100).toFixed(0)}%` : null).filter(Boolean).join(', ')
+    ).join('\n');
+  }
+
+  return { generatePrice, setMode, getSimRules, getMode:()=>marketMode };
+})();
+
+// ═══════════════════════════════════════════════════════════════
+// 2. STATISTICS ENGINE
+// ═══════════════════════════════════════════════════════════════
+const Statistics = (() => {
+  function mean(arr) { return arr.length ? arr.reduce((a,b)=>a+b,0)/arr.length : 0; }
+  function variance(arr) {
+    const m = mean(arr);
+    return arr.length < 2 ? 0 : arr.reduce((a,b)=>a+(b-m)**2,0)/(arr.length-1);
+  }
+  function std(arr) { return Math.sqrt(variance(arr)); }
+
+  function normCDF(z) {
+    const t = 1/(1+0.2316419*Math.abs(z));
+    const poly = t*(0.319381530+t*(-0.356563782+t*(1.781477937+t*(-1.821255978+t*1.330274429))));
+    const cdf = 1 - (1/Math.sqrt(2*Math.PI))*Math.exp(-0.5*z*z)*poly;
+    return z < 0 ? 1-cdf : cdf;
+  }
+
+  function pValueTwoTail(z) { return 2*(1-normCDF(Math.abs(z))); }
+
+  function zScore(a, b) {
+    const na=a.length, nb=b.length;
+    if (na < 2 || nb < 2) return { z:0, p:1 };
+    const pooledSE = Math.sqrt(variance(a)/na + variance(b)/nb);
+    if (pooledSE === 0) return { z:0, p:1 };
+    const z = (mean(a)-mean(b))/pooledSE;
+    return { z, p: pValueTwoTail(z) };
+  }
+
+  function confidenceInterval95(arr) {
+    if (arr.length < 2) return { lo: mean(arr), hi: mean(arr) };
+    const se = std(arr)/Math.sqrt(arr.length);
+    const m  = mean(arr);
+    return { lo: m - 1.96*se, hi: m + 1.96*se };
+  }
+
+  function clusterStats(observations) {
+    const groups = {};
+    for (const obs of observations) {
+      if (!groups[obs.cluster]) groups[obs.cluster] = [];
+      groups[obs.cluster].push(obs.price);
+    }
+    const stats = {};
+    for (const [k,v] of Object.entries(groups)) {
+      const ci = confidenceInterval95(v);
+      stats[k] = { mean:mean(v), std:std(v), n:v.length, ci };
+    }
+    return stats;
+  }
+
+  function computeVolatilityScore(clStats) {
+    const cvs = Object.values(clStats).filter(s=>s.mean>0).map(s=>s.std/s.mean);
+    if (!cvs.length) return 0;
+    return Math.min(100, Math.round(mean(cvs)*400));
+  }
+
+  function computeAnomalyScore(clStats, basePrice=100) {
+    const means = Object.values(clStats).map(s=>s.mean);
+    if (means.length < 2) return 0;
+    const delta = Math.max(...means)-Math.min(...means);
+    return Math.min(100, Math.round((delta/basePrice)*200));
+  }
+
+  function computeConfidenceScore(clStats, observations) {
+    const ns = Object.values(clStats).map(s=>s.n);
+    const minN = Math.min(...ns);
+    let conf = Math.min(75, minN*1.5);
+    if (Object.keys(clStats).length >= 2) {
+      const means = Object.entries(clStats).sort((a,b)=>a[1].mean-b[1].mean);
+      const loKey = means[0][0], hiKey = means[means.length-1][0];
+      const loArr = observations.filter(o=>o.cluster===loKey).map(o=>o.price);
+      const hiArr = observations.filter(o=>o.cluster===hiKey).map(o=>o.price);
+      const { p } = zScore(loArr, hiArr);
+      if (p < 0.01) conf = Math.min(98, conf + 20);
+      else if (p < 0.05) conf = Math.min(90, conf + 10);
+    }
+    return Math.round(conf);
+  }
+
+  return { mean, std, variance, zScore, pValueTwoTail, confidenceInterval95, clusterStats,
+    computeVolatilityScore, computeAnomalyScore, computeConfidenceScore };
+})();
+
+// ═══════════════════════════════════════════════════════════════
+// 3. HYPOTHESIS ENGINE
+// ═══════════════════════════════════════════════════════════════
+const HypothesisEngine = (() => {
+  const TEMPLATES = [
+    { key:'location',   valHi:'urban',      valLo:'rural',      tpl:(d,h,l)=>`Urban locations receive ${d.toFixed(1)}% higher baseline pricing vs rural (Δμ = ${h.toFixed(2)} vs ${l.toFixed(2)})` },
+    { key:'loginState', valHi:'logged_out', valLo:'logged_in',  tpl:(d,h,l)=>`Logged-out sessions receive ${d.toFixed(1)}% premium above authenticated baseline (Δμ = ${h.toFixed(2)} vs ${l.toFixed(2)})` },
+    { key:'timeWindow', valHi:'weekend',    valLo:'weekday',    tpl:(d,h,l)=>`Weekend time windows inflate prices by ${d.toFixed(1)}% over weekday baseline (Δμ = ${h.toFixed(2)} vs ${l.toFixed(2)})` },
+    { key:'deviceType', valHi:'mobile',     valLo:'desktop',    tpl:(d,h,l)=>`Mobile device fingerprint correlates with +${d.toFixed(1)}% pricing tier (Δμ = ${h.toFixed(2)} vs ${l.toFixed(2)})` },
+    { key:'vpn',        valHi:'true',       valLo:'false',      tpl:(d,h,l)=>`VPN-routed sessions placed in distinct pricing tier (+${d.toFixed(1)}%, Δμ = ${h.toFixed(2)} vs ${l.toFixed(2)})` },
   ];
 
-  return (
-    <>
-      <style>{css}</style>
-      <div className="prism-shell">
-        {/* HEADER */}
-        <header className="prism-header">
-          <div>
-            <div className="prism-logo">PRISM</div>
-            <div className="prism-logo-tag">Algorithmic Fairness Monitor</div>
-          </div>
-          <div className="header-sep" />
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <div className="status-dot" />
-            <span className="header-meta">AGENT ACTIVE</span>
-          </div>
-          <div className="header-meta" style={{ marginLeft: 16 }}>3 experiments running</div>
-          <div style={{ width: 1, height: 20, background: "rgba(255,255,255,0.1)", margin: "0 12px" }} />
-          <div className="user-chip">
-            <div className="user-avatar">JD</div>
-            <span style={{ fontSize: 12 }}>Jane Doe</span>
-            <span style={{ fontSize: 10, color: "rgba(255,255,255,0.4)", fontFamily: "Space Mono, monospace" }}>ANALYST</span>
-          </div>
-        </header>
+  let hypotheses = [];
 
-        {/* SIDEBAR */}
-        <nav className="prism-sidebar">
-          <div className="nav-section-label">Navigation</div>
-          {NAV.map(n => (
-            <div key={n.id} className={`nav-item ${activeView === n.id ? "active" : ""}`}
-              onClick={() => setActiveView(n.id)}>
-              <span className="nav-icon">{n.icon}</span>
-              {n.label}
-              {n.badge && <span className="nav-badge">{n.badge}</span>}
-            </div>
-          ))}
-          <div style={{ flex: 1 }} />
-          <div className="nav-section-label">System</div>
-          <div className="nav-item">
-            <span className="nav-icon">⚙</span> Settings
-          </div>
-          <div className="card" style={{ marginTop: 8, padding: "12px" }}>
-            <div style={{ fontSize: 10, fontFamily: "Space Mono, monospace", color: "rgba(255,255,255,0.3)", marginBottom: 6 }}>SYSTEM HEALTH</div>
-            <div className="progress-track" style={{ marginBottom: 4 }}>
-              <div className="progress-fill" style={{ width: "78%" }} />
-            </div>
-            <div style={{ fontSize: 10, fontFamily: "Space Mono, monospace", color: "rgba(255,255,255,0.25)" }}>API · 78% capacity</div>
-          </div>
-        </nav>
+  function reset() { hypotheses = []; }
 
-        {/* MAIN CONTENT */}
-        <main className="prism-main">
-          {activeView === "dashboard" && renderDashboard()}
-          {activeView === "new-audit" && renderNewAudit()}
-          {activeView === "experiment" && renderExperiment()}
-          {activeView === "report" && renderReport()}
-          {activeView === "audits" && renderAudits()}
-          {activeView === "analytics" && (
-            <div className="fade-in">
-              <div style={{ fontSize: 22, fontWeight: 800, marginBottom: 20 }}>Analytics</div>
-              <div className="grid-2">
-                <div className="card">
-                  <div className="section-title" style={{ marginBottom: 14 }}>Anomaly Trend — 30 Days</div>
-                  <svg width="100%" height="120" viewBox="0 0 400 120">
-                    {Array.from({ length: 30 }, (_, i) => {
-                      const v = 20 + Math.sin(i * 0.4) * 30 + Math.random() * 20;
-                      return <rect key={i} x={i * 13} y={120 - v} width={10} height={v} rx={2}
-                        fill={v > 55 ? "#ff3b3b" : v > 40 ? "#ff8c42" : "#4da6ff"} opacity={0.8} />;
-                    })}
-                  </svg>
-                </div>
-                <div className="card">
-                  <div className="section-title" style={{ marginBottom: 14 }}>Platform Risk Comparison</div>
-                  {MOCK_AUDITS.map(a => (
-                    <div className="conf-bar-row" key={a.id}>
-                      <div className="conf-bar-label" style={{ minWidth: 90 }}>{a.platform}</div>
-                      <div className="conf-bar-track">
-                        <div className="conf-bar-fill" style={{ width: `${a.anomaly}%`, background: RISK_COLORS[a.risk] }} />
-                      </div>
-                      <div className="conf-bar-val">{a.anomaly}</div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-        </main>
-      </div>
-    </>
-  );
+  function update(clStats, observations, activeVars) {
+    for (const tmpl of TEMPLATES) {
+      if (!activeVars.includes(tmpl.key)) continue;
+      const hiClusters = Object.entries(clStats).filter(([k]) => k.includes(tmpl.valHi));
+      const loClusters = Object.entries(clStats).filter(([k]) => k.includes(tmpl.valLo));
+      if (!hiClusters.length || !loClusters.length) continue;
+
+      const hiMean = Statistics.mean(hiClusters.map(([,s])=>s.mean));
+      const loMean = Statistics.mean(loClusters.map(([,s])=>s.mean));
+      const deltaPct = loMean > 0 ? ((hiMean-loMean)/loMean)*100 : 0;
+
+      const hiObs = observations.filter(o => o.context[tmpl.key]===tmpl.valHi).map(o=>o.price);
+      const loObs = observations.filter(o => o.context[tmpl.key]===tmpl.valLo).map(o=>o.price);
+      const { z, p } = Statistics.zScore(hiObs, loObs);
+
+      const absD = Math.abs(deltaPct);
+      let confidence = 0;
+      if (hiObs.length > 5 && loObs.length > 5) {
+        confidence = Math.min(99, Math.round(30 + absD*1.2 + (p<0.05?25:0) + (p<0.01?15:0) + Math.min(hiObs.length,loObs.length)*0.3));
+      }
+
+      const status = confidence >= 80 ? 'confirmed' : confidence >= 50 ? 'testing' : 'forming';
+      const existing = hypotheses.find(h=>h.key===tmpl.key);
+      if (existing) {
+        existing.confidence = confidence;
+        existing.status     = status;
+        existing.delta      = deltaPct;
+        existing.z          = z;
+        existing.p          = p;
+        existing.text       = tmpl.tpl(absD, hiMean, loMean);
+      } else if (confidence > 0) {
+        hypotheses.push({ key:tmpl.key, text:tmpl.tpl(absD, hiMean, loMean), confidence, status, delta:deltaPct, z, p });
+      }
+    }
+    return hypotheses;
+  }
+
+  function getAll() { return hypotheses; }
+  return { update, reset, getAll };
+})();
+
+// ═══════════════════════════════════════════════════════════════
+// 4. AGENT LOOP
+// ═══════════════════════════════════════════════════════════════
+const AgentLoop = (() => {
+  const VARIABLE_VALUES = {
+    location:   ['urban','rural'],
+    loginState: ['logged_in','logged_out'],
+    timeWindow: ['weekday','weekend'],
+    deviceType: ['desktop','mobile'],
+    vpn:        ['false','true'],
+  };
+
+  let config     = {};
+  let state      = {};
+  let loopTimer  = null;
+  let stepCount  = 0;
+  let prevAnomaly = 0;
+
+  function buildClusters(activeVars) {
+    let clusters = [{}];
+    for (const v of activeVars) {
+      const expanded = [];
+      for (const c of clusters) {
+        for (const val of VARIABLE_VALUES[v]) {
+          expanded.push({ ...c, [v]: val });
+        }
+      }
+      clusters = expanded;
+    }
+    return clusters.map(ctx => {
+      const key = activeVars.map(v=>ctx[v]).join('|');
+      return { key, ctx, n:0, prices:[], mean:0, ucb:Infinity };
+    });
+  }
+
+  function ucbScore(cluster, totalN, C) {
+    if (cluster.n === 0) return Infinity;
+    return cluster.mean + C * Math.sqrt(Math.log(Math.max(totalN,1)) / cluster.n);
+  }
+
+  function selectCluster(clusters, totalN, C) {
+    return clusters.reduce((best, c) => {
+      const score = ucbScore(c, totalN, C);
+      return score > ucbScore(best, totalN, C) ? c : best;
+    });
+  }
+
+  function step() {
+    if (state.status !== 'running') return;
+
+    const totalBudget   = config.budget;
+    const totalObs      = state.observations.length;
+    const C             = config.ucbWeight;
+    const targetConf    = config.confidenceThreshold;
+    const epsilon       = 0.01;
+
+    let sel = selectCluster(state.clusters, totalObs, C);
+
+    const price = PricingSimulator.generatePrice(sel.ctx);
+    sel.prices.push(price);
+    sel.n++;
+    sel.mean = Statistics.mean(sel.prices);
+    sel.ucb  = ucbScore(sel, totalObs+1, C);
+
+    const obs = { cluster: sel.key, context: sel.ctx, price, step: stepCount };
+    state.observations.push(obs);
+    stepCount++;
+
+    const clStats = Statistics.clusterStats(state.observations);
+    const vol     = Statistics.computeVolatilityScore(clStats);
+    const ano     = Statistics.computeAnomalyScore(clStats);
+    const conf    = Statistics.computeConfidenceScore(clStats, state.observations);
+    const delta   = ano - prevAnomaly;
+
+    const hyps = HypothesisEngine.update(clStats, state.observations, config.activeVars);
+
+    if (totalObs % 5 === 0 || totalObs < 6) {
+      addLog(`[UCB SELECT] ${sel.key} · score=${ucbScore(sel,totalObs,C).toFixed(3)} · n=${sel.n} · μ=${sel.mean.toFixed(2)}`, 'info');
+      addLog(`[STATS] vol=${vol} ano=${ano} conf=${conf}% Δano=${delta>0?'+':''}${delta.toFixed(1)}`, conf>targetConf?'hi':'info');
+    }
+
+    if (totalObs > 0 && totalObs % 15 === 0) {
+      const top = [...hyps].sort((a,b)=>b.confidence-a.confidence)[0];
+      if (top && top.confidence > 40) {
+        addLog(`[HYPOTHESIS] "${top.text.substring(0,70)}…" — conf=${top.confidence}%`, top.confidence>75?'hi':'warn');
+      }
+    }
+
+    let stopReason = null;
+    if (conf >= targetConf) {
+      stopReason = `Confidence ${conf}% ≥ target ${targetConf}% — statistical certainty reached`;
+    } else if (totalObs > 30 && Math.abs(delta) < epsilon) {
+      stopReason = `Marginal anomaly gain ${Math.abs(delta).toFixed(4)} < ε (${epsilon}) — exploration saturated`;
+    } else if (totalObs >= totalBudget) {
+      stopReason = `Sampling budget exhausted (${totalBudget} scenarios)`;
+    }
+
+    prevAnomaly = ano;
+    state.volatilityScore = vol;
+    state.anomalyScore    = ano;
+    state.confidenceScore = conf;
+    state.clusterStats    = clStats;
+    state.hypotheses      = hyps;
+
+    if (stopReason) {
+      state.status     = 'stopped';
+      state.stopReason = stopReason;
+      clearInterval(loopTimer);
+      loopTimer = null;
+      addLog(`[STOP] ${stopReason}`, 'stop');
+      addLog(`[REPORT] Locking ${hyps.length} hypotheses · generating report…`, 'hi');
+      config.onStop && config.onStop(state);
+    }
+
+    config.onStep && config.onStep(state);
+  }
+
+  function start(cfg) {
+    config     = cfg;
+    stepCount  = 0;
+    prevAnomaly = 0;
+    HypothesisEngine.reset();
+    state = {
+      status:          'running',
+      stopReason:      null,
+      observations:    [],
+      clusters:        buildClusters(cfg.activeVars),
+      clusterStats:    {},
+      hypotheses:      [],
+      anomalyScore:    0,
+      confidenceScore: 0,
+      volatilityScore: 0,
+    };
+    addLog(`[INIT] Agent starting · budget=${cfg.budget} · target_conf=${cfg.confidenceThreshold}% · UCB_C=${cfg.ucbWeight}`, 'hi');
+    addLog(`[INIT] Active vars: ${cfg.activeVars.join(', ')} · ${state.clusters.length} clusters`, 'info');
+    addLog(`[INIT] Market mode: ${PricingSimulator.getMode().toUpperCase()}`, 'warn');
+    loopTimer = setInterval(step, cfg.stepMs || 300);
+    return state;
+  }
+
+  function stop() {
+    if (loopTimer) { clearInterval(loopTimer); loopTimer = null; }
+    if (state.status === 'running') {
+      state.status = 'stopped';
+      state.stopReason = 'Manual stop by analyst';
+      addLog('[STOP] Manual stop — agent terminated by user', 'stop');
+      config.onStop && config.onStop(state);
+    }
+  }
+
+  function getState() { return state; }
+  return { start, stop, getState };
+})();
+
+// ═══════════════════════════════════════════════════════════════
+// 5. UI STATE
+// ═══════════════════════════════════════════════════════════════
+let currentAuditConfig = null;
+let logEntries = [];
+let anomalyHistory = [];
+
+function addLog(msg, type='info') {
+  const now = new Date();
+  const t = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
+  logEntries.push({ t, msg, type });
+  if (logEntries.length > 200) logEntries.shift();
+  renderLog();
 }
+
+function renderLog() {
+  const el = document.getElementById('agentLog');
+  if (!el) return;
+  el.innerHTML = logEntries.map(e => {
+    const cls = e.type==='hi'?'log-hi':e.type==='warn'?'log-warn':e.type==='stop'?'log-stop':'';
+    return `<div class="log-entry"><span class="log-t">${e.t}</span><span class="log-m ${cls}">${e.msg}</span></div>`;
+  }).join('');
+  el.scrollTop = el.scrollHeight;
+}
+
+function setGauge(arcId, valId, value, color) {
+  const ARC_LEN = 138.16;
+  const fill = Math.min(1, value/100) * ARC_LEN;
+  const arc = document.getElementById(arcId);
+  const val = document.getElementById(valId);
+  if (arc) { arc.setAttribute('stroke', color); arc.setAttribute('stroke-dasharray', `${fill} ${ARC_LEN}`); }
+  if (val) { val.textContent = value; val.setAttribute('fill', '#0f172a'); }
+}
+
+// ─── HEATMAP (light palette) ──────────────────────────────────
+function renderHeatmap(clStats) {
+  const svg = document.getElementById('heatmapSvg');
+  if (!svg) return;
+  const entries = Object.entries(clStats);
+  if (!entries.length) { svg.innerHTML=''; return; }
+
+  const W = 560, gap = 4;
+  const cellW = Math.floor((W - gap*(entries.length-1)) / entries.length);
+  const means = entries.map(([,s])=>s.mean);
+  const minM = Math.min(...means), maxM = Math.max(...means);
+
+  let rects = '';
+  entries.forEach(([key, s], i) => {
+    const t = maxM > minM ? (s.mean-minM)/(maxM-minM) : 0.5;
+    // Light palette: #bae6fd → #fde68a → #fecaca
+    let r,g,b;
+    if (t < 0.5) {
+      // blue → amber
+      const tt = t*2;
+      r = Math.round(186 + tt*(253-186));
+      g = Math.round(230 + tt*(230-230));
+      b = Math.round(253 + tt*(134-253));
+    } else {
+      // amber → red
+      const tt = (t-0.5)*2;
+      r = Math.round(253 + tt*(254-253));
+      g = Math.round(230 + tt*(202-230));
+      b = Math.round(134 + tt*(202-134));
+    }
+    const col = `rgb(${r},${g},${b})`;
+    const x = i*(cellW+gap);
+    const barH = Math.round(20 + t*100);
+    const y = 140-barH;
+    const lbl = key.substring(0,10);
+    rects += `<rect x="${x}" y="${y}" width="${cellW}" height="${barH}" rx="3" fill="${col}" stroke="#e2e8f0" stroke-width="0.5">
+      <title>${key}: μ=${s.mean.toFixed(2)} σ=${s.std.toFixed(2)} n=${s.n}</title></rect>
+      <text x="${x+cellW/2}" y="158" text-anchor="middle" fill="#94a3b8" font-size="9" font-family="'Space Mono',monospace">${lbl}</text>`;
+  });
+  svg.setAttribute('viewBox', `0 0 ${W} 162`);
+  svg.innerHTML = rects;
+}
+
+// ─── CONFIDENCE INTERVALS ─────────────────────────────────────
+function renderCI(clStats) {
+  const el = document.getElementById('ciPanel');
+  if (!el) return;
+  const entries = Object.entries(clStats);
+  if (!entries.length) { el.innerHTML=''; return; }
+  const means = entries.map(([,s])=>s.mean);
+  const maxM = Math.max(...means);
+  el.innerHTML = entries.map(([key,s]) => {
+    const pct = maxM ? (s.mean/maxM)*100 : 0;
+    const col = pct > 75 ? '#dc2626' : pct > 50 ? '#ea580c' : '#2563eb';
+    return `<div class="cbar-row">
+      <div class="cbar-lbl" style="min-width:100px;font-size:10px">${key.substring(0,12)}</div>
+      <div class="cbar-track"><div class="cbar-fill" style="width:${pct.toFixed(1)}%;background:${col}"></div></div>
+      <div class="cbar-val">${s.mean.toFixed(1)}</div>
+    </div>`;
+  }).join('');
+}
+
+// ─── HYPOTHESES ───────────────────────────────────────────────
+function renderHypotheses(hyps) {
+  const el = document.getElementById('hypList');
+  if (!el || !hyps.length) return;
+  const colMap = { confirmed:'#059669', testing:'#d97706', forming:'#94a3b8' };
+  el.innerHTML = hyps.map(h => `
+    <div class="hyp-item">
+      <div class="hyp-dot" style="background:${colMap[h.status]||'#94a3b8'}"></div>
+      <div class="hyp-text">${h.text}</div>
+      <div class="hyp-conf" style="color:${h.confidence>75?'#059669':h.confidence>50?'#d97706':'#94a3b8'}">${h.confidence}%</div>
+    </div>`).join('');
+}
+
+// ─── ANALYTICS ────────────────────────────────────────────────
+function renderAnalytics(state) {
+  const svg = document.getElementById('timelineSvg');
+  if (svg && anomalyHistory.length > 1) {
+    const W=500,H=110,pad=10;
+    const maxV = Math.max(...anomalyHistory, 1);
+    const pts = anomalyHistory.map((v,i) => {
+      const x = pad + (i/(anomalyHistory.length-1))*(W-2*pad);
+      const y = H-pad - (v/maxV)*(H-2*pad);
+      return `${x},${y}`;
+    }).join(' ');
+    svg.innerHTML = `
+      <polyline points="${pts}" fill="none" stroke="#2563eb" stroke-width="1.5"/>
+      <polyline points="${pad},${H-pad} ${pts} ${W-pad},${H-pad}" fill="rgba(37,99,235,0.07)" stroke="none"/>`;
+  }
+
+  const bars = document.getElementById('analyticsBars');
+  if (bars && state.clusterStats) {
+    const entries = Object.entries(state.clusterStats);
+    if (entries.length) {
+      const maxM = Math.max(...entries.map(([,s])=>s.mean));
+      bars.innerHTML = entries.map(([k,s]) => {
+        const pct = maxM ? (s.mean/maxM)*100 : 0;
+        return `<div class="cbar-row">
+          <div class="cbar-lbl" style="min-width:110px;font-size:10px">${k.substring(0,14)}</div>
+          <div class="cbar-track"><div class="cbar-fill" style="width:${pct.toFixed(1)}%;background:#2563eb"></div></div>
+          <div class="cbar-val">${s.mean.toFixed(1)}</div>
+        </div>`;
+      }).join('');
+    }
+  }
+
+  const hist = document.getElementById('histSvg');
+  if (hist && state.observations && state.observations.length > 10) {
+    const prices = state.observations.map(o=>o.price);
+    const m = Statistics.mean(prices), s = Statistics.std(prices);
+    const buckets = new Array(20).fill(0);
+    for (const p of prices) {
+      const z = s > 0 ? (p-m)/s : 0;
+      const bi = Math.min(19, Math.max(0, Math.round((z+3)/6*19)));
+      buckets[bi]++;
+    }
+    const maxB = Math.max(...buckets,1);
+    const W=500,H=110,bw=22,gap=3;
+    const rects = buckets.map((v,i) => {
+      const bh = (v/maxB)*(H-20);
+      const x = i*(bw+gap)+10;
+      const t = i/19;
+      const col = t < 0.33 ? '#bfdbfe' : t < 0.66 ? '#fde68a' : '#fecaca';
+      return `<rect x="${x}" y="${H-10-bh}" width="${bw}" height="${bh}" rx="2" fill="${col}" stroke="${t<0.33?'#93c5fd':t<0.66?'#fcd34d':'#fca5a5'}" stroke-width="1"/>`;
+    }).join('');
+    hist.innerHTML = rects;
+  }
+}
+
+// ─── DASHBOARD ────────────────────────────────────────────────
+function renderDashboard(state) {
+  document.getElementById('kpi-obs').textContent        = state.observations?.length ?? 0;
+  document.getElementById('kpi-clusters').textContent   = state.clusters?.length ?? 0;
+  document.getElementById('kpi-anomaly').textContent    = state.anomalyScore ?? '—';
+  document.getElementById('kpi-confidence').textContent = state.confidenceScore ? `${state.confidenceScore}%` : '—';
+  document.getElementById('kpi-clusters-sub').textContent = `${Object.keys(state.clusterStats||{}).length} sampled`;
+
+  const ct = document.getElementById('dashClusterTable');
+  if (state.clusterStats && Object.keys(state.clusterStats).length) {
+    ct.innerHTML = `<table class="cluster-tbl">
+      <thead><tr><th>Cluster</th><th>μ Price</th><th>σ</th><th>n</th></tr></thead>
+      <tbody>${Object.entries(state.clusterStats).map(([k,s])=>`
+        <tr><td>${k}</td><td>${s.mean.toFixed(2)}</td><td>${s.std.toFixed(2)}</td><td>${s.n}</td></tr>`).join('')}
+      </tbody></table>`;
+  }
+
+  const rd = document.getElementById('dashRiskDist');
+  if (state.anomalyScore > 0) {
+    const tier = state.anomalyScore>70?'CRITICAL':state.anomalyScore>50?'HIGH':state.anomalyScore>30?'MEDIUM':'LOW';
+    rd.innerHTML = `<div style="padding:20px 0;text-align:center">
+      <div class="badge badge-${tier}" style="font-size:14px;padding:8px 20px;border-radius:6px">◆ ${tier} RISK</div>
+      <div style="margin-top:16px;font-size:12px;color:var(--dim);font-family:var(--mono)">
+        Anomaly: ${state.anomalyScore} · Confidence: ${state.confidenceScore}% · Vol: ${state.volatilityScore}
+      </div>
+    </div>`;
+  }
+}
+
+// ─── REPORT ───────────────────────────────────────────────────
+function renderReport(state) {
+  if (!state || !state.clusterStats) return;
+  const tier = state.anomalyScore>70?'CRITICAL':state.anomalyScore>50?'HIGH':state.anomalyScore>30?'MEDIUM':'LOW';
+
+  document.getElementById('rptPlatform').textContent = currentAuditConfig?.platform||'Unknown';
+  document.getElementById('rptMeta').textContent     = `${currentAuditConfig?.product||''} · ${state.observations.length} observations · ${new Date().toISOString().split('T')[0]}`;
+  document.getElementById('rptRiskBadge').innerHTML  = `<div class="badge badge-${tier}" style="font-size:12px;padding:4px 14px;border-radius:5px">◆ ${tier} RISK</div>`;
+
+  setGauge('gaugeVolArc','gaugeVolVal', state.volatilityScore, '#d97706');
+  setGauge('gaugeAnoArc','gaugeAnoVal', state.anomalyScore,    '#dc2626');
+  setGauge('gaugeConfArc','gaugeConfVal', state.confidenceScore, '#2563eb');
+
+  const entries = Object.entries(state.clusterStats);
+  const means = entries.map(([,s])=>s.mean);
+  const maxMean = Math.max(...means), minMean = Math.min(...means);
+  const maxKey  = entries.find(([,s])=>s.mean===maxMean)?.[0]||'';
+  const minKey  = entries.find(([,s])=>s.mean===minMean)?.[0]||'';
+  const deltaAbs = maxMean-minMean;
+  const deltaPct = minMean > 0 ? (deltaAbs/minMean*100).toFixed(1) : '—';
+
+  const hiObs = state.observations.filter(o=>o.cluster===maxKey).map(o=>o.price);
+  const loObs = state.observations.filter(o=>o.cluster===minKey).map(o=>o.price);
+  const { z, p } = Statistics.zScore(hiObs, loObs);
+  const ciHi = Statistics.confidenceInterval95(hiObs);
+  const ciLo = Statistics.confidenceInterval95(loObs);
+
+  const sigText = p<0.01
+    ? `<span style="color:#991b1b;font-weight:600">p &lt; 0.01 — highly significant</span>`
+    : p<0.05
+    ? `<span style="color:#92400e;font-weight:600">p &lt; 0.05 — significant</span>`
+    : `<span style="color:var(--dim)">not significant at α=0.05</span>`;
+
+  document.getElementById('rptStatSummary').innerHTML = `
+    <p style="color:var(--text)">The agent collected <strong>${state.observations.length} observations</strong> across <strong>${entries.length} clusters</strong>
+    over a ${currentAuditConfig?.budget||'N/A'}-scenario budget using <strong>${PricingSimulator.getMode()} market mode</strong>.</p>
+    <div class="divider"></div>
+    <p><span style="color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.04em;font-weight:600">Highest-price cluster</span><br/>
+      <code style="color:var(--orange);font-size:12px">${maxKey}</code> — μ = ${maxMean.toFixed(2)} [95% CI: ${ciHi.lo.toFixed(2)}, ${ciHi.hi.toFixed(2)}]</p>
+    <p style="margin-top:8px"><span style="color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.04em;font-weight:600">Lowest-price cluster</span><br/>
+      <code style="color:var(--teal);font-size:12px">${minKey}</code> — μ = ${minMean.toFixed(2)} [95% CI: ${ciLo.lo.toFixed(2)}, ${ciLo.hi.toFixed(2)}]</p>
+    <div class="divider"></div>
+    <p>Mean delta: <strong style="color:${deltaAbs>10?'var(--orange)':'var(--teal)'}">${deltaPct}% (Δμ = ${deltaAbs.toFixed(2)})</strong></p>
+    <p style="margin-top:6px">Two-sample Z-score: <strong>${z.toFixed(3)}</strong> · p-value: <strong>${p.toFixed(4)}</strong> · ${sigText}</p>
+    <p style="margin-top:12px;font-size:11px;color:var(--dim)">Stop reason: ${state.stopReason||'Manual'}</p>`;
+
+  const regFlag = document.getElementById('rptRegFlag');
+  const regText = document.getElementById('rptRegText');
+  if (p < 0.05 && deltaAbs > 8 && state.anomalyScore > 40) {
+    regFlag.style.display='block';
+    regText.textContent = `Statistically significant differential pricing detected (p=${p.toFixed(4)}, Δ=${deltaPct}%). Pattern consistent with discriminatory dynamic pricing. Recommend review under EU Platform Fairness Directive Article 14(b).`;
+  } else {
+    regFlag.style.display='none';
+  }
+
+  document.getElementById('rptClusterTable').innerHTML = `
+    <table class="cluster-tbl">
+      <thead><tr><th>Cluster</th><th>μ</th><th>σ</th><th>n</th><th>CI lo</th><th>CI hi</th></tr></thead>
+      <tbody>${entries.sort((a,b)=>b[1].mean-a[1].mean).map(([k,s])=>`
+        <tr>
+          <td style="font-size:10px">${k}</td>
+          <td>${s.mean.toFixed(2)}</td>
+          <td>${s.std.toFixed(2)}</td>
+          <td>${s.n}</td>
+          <td>${s.ci.lo.toFixed(2)}</td>
+          <td>${s.ci.hi.toFixed(2)}</td>
+        </tr>`).join('')}
+      </tbody>
+    </table>`;
+
+  const hyps = state.hypotheses||[];
+  document.getElementById('rptHypList').innerHTML = hyps.length
+    ? hyps.sort((a,b)=>b.confidence-a.confidence).map(h=>`
+        <div style="display:flex;gap:10px;padding:9px 0;border-bottom:1px solid var(--border2)">
+          <span style="color:${h.confidence>75?'#059669':'#d97706'};font-size:12px;margin-top:2px">${h.status==='confirmed'?'✓':'○'}</span>
+          <span style="font-size:12px;color:var(--text);flex:1;line-height:1.6">${h.text}</span>
+          <span style="font-family:var(--mono);font-size:12px;color:${h.confidence>75?'#059669':'#d97706'};font-weight:600">${h.confidence}%</span>
+        </div>`).join('')
+    : '<div style="color:var(--dim);font-size:12px">No hypotheses generated</div>';
+}
+
+// ─── MAIN TICK ────────────────────────────────────────────────
+function onAgentStep(state) {
+  const obs = state.observations.length;
+  const budget = currentAuditConfig?.budget || 300;
+
+  const pct = Math.min(100,(obs/budget)*100).toFixed(1);
+  document.getElementById('budgetBar').style.width = pct+'%';
+  document.getElementById('budgetLabel').textContent = `${obs} / ${budget} scenarios`;
+  document.getElementById('expProgressBar').style.width = pct+'%';
+  document.getElementById('expProgressLabel').textContent = `${obs} / ${budget} scenarios`;
+
+  setGauge('anomalyArc','anomalyVal', state.anomalyScore, '#ea580c');
+  const entries = Object.entries(state.clusterStats||{});
+  if (entries.length > 1) {
+    const means = entries.map(([,s])=>s.mean);
+    document.getElementById('liveAnomalyDelta').textContent = `Δ ${(Math.max(...means)-Math.min(...means)).toFixed(1)}`;
+  }
+
+  anomalyHistory.push(state.anomalyScore);
+  if (anomalyHistory.length > 200) anomalyHistory.shift();
+
+  renderHeatmap(state.clusterStats||{});
+  renderCI(state.clusterStats||{});
+  renderHypotheses(state.hypotheses||[]);
+  renderDashboard(state);
+  renderAnalytics(state);
+}
+
+function onAgentStop(state) {
+  // Update header badge
+  const badge = document.getElementById('agentBadge');
+  badge.classList.remove('running');
+  badge.classList.add('stopped');
+  document.getElementById('agentStatusLabel').textContent = 'Agent Stopped';
+  document.getElementById('logPulse').style.display='none';
+
+  const banner = document.getElementById('stopBanner');
+  banner.style.display='flex';
+  document.getElementById('stopBannerMsg').textContent = `Agent stopped: ${state.stopReason}`;
+
+  document.getElementById('startBtn').disabled = false;
+  document.getElementById('stopBtn').disabled  = true;
+  document.getElementById('expStopBtn').disabled = true;
+
+  renderReport(state);
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 6. UI CONTROLS
+// ═══════════════════════════════════════════════════════════════
+let marketMode = 'normal';
+
+function setMarketMode(mode) {
+  marketMode = mode;
+  PricingSimulator.setMode(mode);
+  document.getElementById('modeNormal').classList.toggle('active', mode==='normal');
+  document.getElementById('modeNormal').classList.toggle('normal', mode==='normal');
+  document.getElementById('modeBiased').classList.toggle('active', mode==='biased');
+  document.getElementById('modeDesc').textContent = mode==='biased'
+    ? 'Controlled biases injected: location, auth-state, time, device, and VPN signals inflate prices systematically.'
+    : 'Prices follow standard volatility — no systematic bias injected.';
+  document.getElementById('simRulesDisplay').textContent = PricingSimulator.getSimRules();
+}
+
+function startAudit() {
+  const activeVars = ['location','loginState','timeWindow','deviceType','vpn']
+    .filter(v => document.getElementById('v-'+v)?.checked);
+  if (!activeVars.length) { alert('Select at least one variable'); return; }
+
+  logEntries = [];
+  anomalyHistory = [];
+  currentAuditConfig = {
+    platform: document.getElementById('cfg-platform').value||'Unknown',
+    product:  document.getElementById('cfg-product').value||'Unknown',
+    budget:   parseInt(document.getElementById('cfg-budget').value)||300,
+    confidenceThreshold: parseInt(document.getElementById('cfg-conf').value)||85,
+    ucbWeight: parseFloat(document.getElementById('cfg-ucb').value)||1.4,
+    activeVars,
+  };
+
+  // Header badge → running
+  const badge = document.getElementById('agentBadge');
+  badge.classList.remove('stopped');
+  badge.classList.add('running');
+  document.getElementById('agentStatusLabel').textContent = 'Agent Running';
+  document.getElementById('logPulse').style.display='inline-block';
+  document.getElementById('stopBanner').style.display='none';
+  document.getElementById('startBtn').disabled = true;
+  document.getElementById('stopBtn').disabled  = false;
+  document.getElementById('expStopBtn').disabled = false;
+
+  document.getElementById('expTitle').textContent = `${currentAuditConfig.platform} · ${currentAuditConfig.product}`;
+  document.getElementById('expMeta').textContent  = `Audit started ${new Date().toISOString().replace('T',' ').substring(0,19)} · ${activeVars.length} dimensions · ${currentAuditConfig.budget} budget`;
+
+  AgentLoop.start({
+    ...currentAuditConfig,
+    stepMs: 250,
+    onStep: onAgentStep,
+    onStop: onAgentStop,
+  });
+
+  showPage('experiment', document.querySelectorAll('.nav-item')[2]);
+}
+
+function stopAudit() {
+  AgentLoop.stop();
+}
+
+function downloadReport() {
+  const state = AgentLoop.getState();
+  if (!state || !state.observations?.length) { alert('No audit data available'); return; }
+  const report = {
+    platform: currentAuditConfig?.platform,
+    product:  currentAuditConfig?.product,
+    generated: new Date().toISOString(),
+    config: currentAuditConfig,
+    scores: { volatility: state.volatilityScore, anomaly: state.anomalyScore, confidence: state.confidenceScore },
+    stopReason: state.stopReason,
+    clusterStats: state.clusterStats,
+    hypotheses: state.hypotheses,
+    observationCount: state.observations.length,
+  };
+  const blob = new Blob([JSON.stringify(report, null, 2)], { type:'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `prism-report-${currentAuditConfig?.platform||'audit'}-${Date.now()}.json`;
+  a.click();
+}
+
+// ─── PAGE NAV ─────────────────────────────────────────────────
+function showPage(id, navEl) {
+  document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+  const page = document.getElementById('page-'+id);
+  if (page) page.classList.add('active');
+  document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
+  if (navEl) navEl.classList.add('active');
+  if (id==='report') { const s=AgentLoop.getState(); if(s&&s.observations?.length) renderReport(s); }
+  if (id==='analytics') { const s=AgentLoop.getState(); if(s) renderAnalytics(s); }
+}
+
+// ─── INIT ─────────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('dashDate').textContent =
+    `${new Date().toDateString()} · Analyst session · Region: EU-WEST-1`;
+  setMarketMode('normal');
+  document.getElementById('simRulesDisplay').textContent = PricingSimulator.getSimRules();
+});
+</script>
+</body>
+</html>
